@@ -1,98 +1,122 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import api from "../services/api";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  FaFolder,
+  FaFolderOpen,
   FaFilePdf,
   FaDownload,
   FaTimes,
   FaSearch,
   FaArrowRight,
+  FaArrowLeft,
   FaBookOpen,
   FaLayerGroup,
   FaClock,
-  FaBook,
 } from "react-icons/fa";
 
 /* =========================================================
-   PROFESSIONAL SUBJECT THEMES
+   NON-BLUE WARM / EARTHY / SLATE PALETTE
 ========================================================= */
 
-const subjectThemes = {
-  Math: {
-    primary: "#4F46E5",
-    light: "#EEF2FF",
-    soft: "#F8F9FF",
-  },
-
-  Maths: {
-    primary: "#4F46E5",
-    light: "#EEF2FF",
-    soft: "#F8F9FF",
-  },
-
-  Science: {
-    primary: "#0F766E",
-    light: "#F0FDFA",
-    soft: "#F7FFFE",
-  },
-
-  English: {
-    primary: "#2563EB",
-    light: "#EFF6FF",
-    soft: "#F7FAFF",
-  },
-
-  Hindi: {
-    primary: "#C2410C",
-    light: "#FFF7ED",
-    soft: "#FFFBF7",
-  },
-
-  Physics: {
-    primary: "#6D28D9",
-    light: "#F5F3FF",
-    soft: "#FAF9FF",
-  },
-
-  Chemistry: {
-    primary: "#0369A1",
-    light: "#F0F9FF",
-    soft: "#F7FCFF",
-  },
-
-  Biology: {
-    primary: "#15803D",
-    light: "#F0FDF4",
-    soft: "#F8FFF9",
-  },
-
-  History: {
-    primary: "#92400E",
-    light: "#FFFBEB",
-    soft: "#FFFDF7",
-  },
-
-  Geography: {
-    primary: "#0F766E",
-    light: "#F0FDFA",
-    soft: "#F7FFFE",
-  },
-
-  Civics: {
-    primary: "#BE123C",
-    light: "#FFF1F2",
-    soft: "#FFF9FA",
-  },
-
-  Default: {
-    primary: "#475569",
-    light: "#F1F5F9",
-    soft: "#F8FAFC",
-  },
+const PALETTE = {
+  amber: "#B45309",
+  amberMid: "#D97706",
+  amberLight: "#FEF3C7",
+  amberSoft: "#FFFBEB",
+  emerald: "#047857",
+  emeraldLight: "#D1FAE5",
+  emeraldSoft: "#ECFDF5",
+  rose: "#BE123C",
+  roseLight: "#FFE4E6",
+  roseSoft: "#FFF1F2",
+  violet: "#6D28D9",
+  violetLight: "#EDE9FE",
+  violetSoft: "#F5F3FF",
+  slate: "#334155",
+  slateLight: "#E2E8F0",
+  slateSoft: "#F8FAFC",
 };
 
-const getTheme = (subject) =>
-  subjectThemes[subject] || subjectThemes.Default;
+const STOP_WORDS = new Set([
+  "chapter",
+  "ch",
+  "part",
+  "notes",
+  "note",
+  "pdf",
+  "lecture",
+  "lec",
+  "topic",
+  "unit",
+  "and",
+  "the",
+  "of",
+  "in",
+  "on",
+  "for",
+  "correct",
+  "new",
+  "final",
+  "updated",
+]);
+
+const normalizeSubjectName = (raw) => {
+  if (!raw) return "Other";
+  const cleaned = String(raw).trim();
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+};
+
+const getSubjectTheme = (subject) => {
+  const key = normalizeSubjectName(subject).toLowerCase();
+  if (key.includes("math")) {
+    return {
+      primary: PALETTE.amber,
+      light: PALETTE.amberLight,
+      soft: PALETTE.amberSoft,
+    };
+  }
+  if (key.includes("sci") || key.includes("bio") || key.includes("env")) {
+    return {
+      primary: PALETTE.emerald,
+      light: PALETTE.emeraldLight,
+      soft: PALETTE.emeraldSoft,
+    };
+  }
+  if (key.includes("chem") || key.includes("phy") || key.includes("comp")) {
+    return {
+      primary: PALETTE.violet,
+      light: PALETTE.violetLight,
+      soft: PALETTE.violetSoft,
+    };
+  }
+  if (key.includes("hist") || key.includes("civ") || key.includes("sst")) {
+    return {
+      primary: PALETTE.rose,
+      light: PALETTE.roseLight,
+      soft: PALETTE.roseSoft,
+    };
+  }
+  return {
+    primary: PALETTE.amber,
+    light: PALETTE.amberLight,
+    soft: PALETTE.slateSoft,
+  };
+};
+
+// Groups same chapter & spelling/word variants into one chapter card
+const getChapterGroupKey = (item) => {
+  const sub = normalizeSubjectName(item.subject).toLowerCase();
+  const tokens = String(item.title || "untitled")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .map((t) => (t.length > 3 && t.endsWith("s") ? t.slice(0, -1) : t))
+    .filter((t) => t && !STOP_WORDS.has(t));
+
+  const sig = [...new Set(tokens)].sort().join("_");
+  return `${sub}__${sig || String(item.title || "").trim().toLowerCase()}`;
+};
 
 /* =========================================================
    COMPONENT
@@ -106,12 +130,75 @@ const StudentStudyMaterial = () => {
   const [loading, setLoading] = useState(true);
 
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeSubject, setActiveSubject] = useState("All");
+  // "" = Root list of Subjects; "<Subject>" = Opened Subject folder showing Chapters & PDFs
+  const [selectedSubject, setSelectedSubject] = useState("");
 
   const [viewFile, setViewFile] = useState(null);
   const [viewTitle, setViewTitle] = useState("");
-
   const [downloadingId, setDownloadingId] = useState(null);
+
+  const isPopstateRef = useRef(false);
+
+  /* =======================================================
+     BROWSER / MOBILE / LAPTOP BACK BUTTON SYNC
+  ======================================================= */
+
+  useEffect(() => {
+    // Initialize base history entry
+    if (!window.history.state || !window.history.state.__studyLibraryRoot) {
+      window.history.replaceState(
+        { __studyLibraryRoot: true, subject: "", reader: false },
+        ""
+      );
+    }
+
+    const handlePopState = (event) => {
+      isPopstateRef.current = true;
+      const state = event.state;
+
+      if (state && state.__studyLibraryRoot) {
+        if (!state.reader) {
+          setViewFile(null);
+          setViewTitle("");
+          document.body.style.overflow = "auto";
+        }
+        setSelectedSubject(state.subject || "");
+      } else {
+        setViewFile(null);
+        setViewTitle("");
+        document.body.style.overflow = "auto";
+        setSelectedSubject("");
+      }
+
+      setTimeout(() => {
+        isPopstateRef.current = false;
+      }, 0);
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const openSubjectFolder = (subjectName) => {
+    const cleanSub = normalizeSubjectName(subjectName);
+    setSelectedSubject(cleanSub);
+
+    if (!isPopstateRef.current) {
+      window.history.pushState(
+        { __studyLibraryRoot: true, subject: cleanSub, reader: false },
+        ""
+      );
+    }
+  };
+
+  const goBackToSubjects = () => {
+    if (selectedSubject) {
+      setSelectedSubject("");
+      if (window.history.state?.__studyLibraryRoot && window.history.state?.subject) {
+        window.history.back();
+      }
+    }
+  };
 
   /* =======================================================
      FETCH MATERIAL
@@ -121,12 +208,8 @@ const StudentStudyMaterial = () => {
     const fetchMaterials = async () => {
       try {
         setLoading(true);
-
-        const res = await api.get(
-          `/api/study-material/${studentClass}`
-        );
-
-        if (res.data.success) {
+        const res = await api.get(`/api/study-material/${studentClass}`);
+        if (res.data?.success) {
           setMaterials(res.data.materials || []);
         }
       } catch (err) {
@@ -140,124 +223,133 @@ const StudentStudyMaterial = () => {
   }, [studentClass]);
 
   /* =======================================================
-     SUBJECTS
+     SUBJECT FOLDERS (ONLY SUBJECTS WITH FILES)
   ======================================================= */
 
-  const subjects = useMemo(() => {
-    const uniqueSubjects = [
-      ...new Set(
-        materials
-          .map((item) => item.subject)
-          .filter(Boolean)
-      ),
-    ];
-
-    return ["All", ...uniqueSubjects];
-  }, [materials]);
-
-  /* =======================================================
-     SUBJECT COUNTS
-  ======================================================= */
-
-  const subjectCounts = useMemo(() => {
-    const counts = {};
+  const subjectFolders = useMemo(() => {
+    const map = new Map();
 
     materials.forEach((item) => {
-      if (item.subject) {
-        counts[item.subject] =
-          (counts[item.subject] || 0) + 1;
+      const sub = normalizeSubjectName(item.subject);
+      if (!map.has(sub)) {
+        map.set(sub, []);
       }
+      map.get(sub).push(item);
     });
 
-    return counts;
-  }, [materials]);
+    const q = searchTerm.toLowerCase().trim();
+
+    return Array.from(map.entries())
+      .map(([subject, items]) => {
+        const chapterKeys = new Set(items.map((it) => getChapterGroupKey(it)));
+        return {
+          subject,
+          items,
+          pdfCount: items.length,
+          chapterCount: chapterKeys.size,
+        };
+      })
+      .filter((entry) => entry.pdfCount > 0)
+      .filter((entry) => {
+        if (!q) return true;
+        return (
+          entry.subject.toLowerCase().includes(q) ||
+          entry.items.some((m) => (m.title || "").toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => a.subject.localeCompare(b.subject));
+  }, [materials, searchTerm]);
 
   /* =======================================================
-     FILTER + SEARCH
+     CHAPTERS & TOPICS INSIDE OPENED SUBJECT (OR SEARCH)
   ======================================================= */
 
-  const filteredMaterials = useMemo(() => {
-    const search = searchTerm
-      .toLowerCase()
-      .trim();
+  const chapterGroups = useMemo(() => {
+    const q = searchTerm.toLowerCase().trim();
 
-    return materials.filter((item) => {
-      const subject =
-        item.subject?.toLowerCase() || "";
-
-      const title =
-        item.title?.toLowerCase() || "";
-
-      const matchesSubject =
-        activeSubject === "All" ||
-        item.subject === activeSubject;
+    const scoped = materials.filter((item) => {
+      const normSub = normalizeSubjectName(item.subject);
+      const matchesSub =
+        !selectedSubject ||
+        normSub.toLowerCase() === selectedSubject.toLowerCase();
 
       const matchesSearch =
-        !search ||
-        title.includes(search) ||
-        subject.includes(search);
+        !q ||
+        (item.title || "").toLowerCase().includes(q) ||
+        normSub.toLowerCase().includes(q);
 
-      return matchesSubject && matchesSearch;
+      return matchesSub && matchesSearch;
     });
-  }, [materials, searchTerm, activeSubject]);
 
-  /* =======================================================
-     GROUP MATERIALS
-  ======================================================= */
+    const groupsMap = new Map();
 
-  const grouped = useMemo(() => {
-    return filteredMaterials.reduce((acc, item) => {
-      const subject = item.subject || "Other";
-
-      if (!acc[subject]) {
-        acc[subject] = [];
+    scoped.forEach((item) => {
+      const key = getChapterGroupKey(item);
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          title: item.title || "Untitled Chapter",
+          subject: normalizeSubjectName(item.subject),
+          files: [],
+        });
       }
+      const group = groupsMap.get(key);
+      if (
+        (item.title || "").length > (group.title || "").length &&
+        !(item.title || "").toLowerCase().includes("correct")
+      ) {
+        group.title = item.title;
+      }
+      group.files.push(item);
+    });
 
-      acc[subject].push(item);
-
-      return acc;
-    }, {});
-  }, [filteredMaterials]);
+    return Array.from(groupsMap.values()).sort((a, b) =>
+      a.title.localeCompare(b.title, undefined, { numeric: true })
+    );
+  }, [materials, selectedSubject, searchTerm]);
 
   /* =======================================================
-     OPEN PDF READER
-     DO NOT CHANGE
+     PDF READER & DOWNLOAD
   ======================================================= */
 
   const openReader = (file, title) => {
     setViewFile(file);
     setViewTitle(title);
     document.body.style.overflow = "hidden";
+    if (!isPopstateRef.current) {
+      window.history.pushState(
+        {
+          __studyLibraryRoot: true,
+          subject: selectedSubject,
+          reader: true,
+        },
+        ""
+      );
+    }
   };
 
   const closeReader = () => {
     setViewFile(null);
     setViewTitle("");
     document.body.style.overflow = "auto";
+    if (window.history.state?.reader) {
+      window.history.back();
+    }
   };
-
-  /* =======================================================
-     DOWNLOAD PDF
-========================================================= */
 
   const downloadPDF = async (fileUrl, title, id) => {
     if (!fileUrl) return;
 
     try {
       setDownloadingId(id);
-
       const response = await fetch(fileUrl);
-
       if (!response.ok) {
         throw new Error("Unable to download file");
       }
 
       const blob = await response.blob();
-
       const blobUrl = window.URL.createObjectURL(blob);
-
       const link = document.createElement("a");
-
       link.href = blobUrl;
 
       const safeName =
@@ -266,28 +358,16 @@ const StudentStudyMaterial = () => {
           .trim() || "study-material";
 
       link.download = `${safeName}.pdf`;
-
       document.body.appendChild(link);
-
       link.click();
-
       document.body.removeChild(link);
-
       window.URL.revokeObjectURL(blobUrl);
     } catch (error) {
       console.error("PDF download failed:", error);
-
-      /*
-       * Fallback
-       * Useful when Cloudinary/server does not allow
-       * browser-side fetching because of CORS.
-       */
       const link = document.createElement("a");
-
       link.href = fileUrl;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -296,23 +376,8 @@ const StudentStudyMaterial = () => {
     }
   };
 
-  /* =======================================================
-     STATS
-  ======================================================= */
-
-  const totalSubjects =
-    subjects.length > 0
-      ? subjects.length - 1
-      : 0;
-
-  /* =======================================================
-     RESET FILTERS
-  ======================================================= */
-
-  const resetFilters = () => {
-    setSearchTerm("");
-    setActiveSubject("All");
-  };
+  // Show chapter/topic list when a subject folder is opened OR when user types a search query
+  const showingChaptersView = Boolean(selectedSubject || searchTerm.trim());
 
   /* =======================================================
      RENDER
@@ -320,12 +385,7 @@ const StudentStudyMaterial = () => {
 
   return (
     <div style={styles.page}>
-
-      {/* ===================================================
-          PDF READER
-          SAME AS BEFORE
-      =================================================== */}
-
+      {/* PDF READER MODAL */}
       <AnimatePresence>
         {viewFile && (
           <motion.div
@@ -335,32 +395,26 @@ const StudentStudyMaterial = () => {
             style={styles.viewerOverlay}
           >
             <div style={styles.viewerHeader}>
-
               <div style={styles.viewerLeft}>
-
                 <div style={styles.viewerPdfIcon}>
                   <FaFilePdf />
                 </div>
-
                 <div>
-                  <div style={styles.viewerTitle}>
-                    {viewTitle}
-                  </div>
-
+                  <div style={styles.viewerTitle}>{viewTitle}</div>
                   <div style={styles.viewerSub}>
                     Class {studentClass} • PDF Reader
                   </div>
                 </div>
-
               </div>
 
               <button
+                type="button"
                 onClick={closeReader}
                 style={styles.closeButton}
+                aria-label="Close PDF Reader"
               >
                 <FaTimes />
               </button>
-
             </div>
 
             <iframe
@@ -368,75 +422,42 @@ const StudentStudyMaterial = () => {
               title="Study Material Reader"
               style={styles.iframe}
             />
-
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* ===================================================
-          HERO
-      =================================================== */}
-
+      {/* HERO SECTION (FULL WIDTH, NO BLUE) */}
       <section style={styles.hero}>
-
-        <div style={styles.heroGlowOne} />
-        <div style={styles.heroGlowTwo} />
+        <div style={styles.heroGlowWarm} />
 
         <div style={styles.heroInner}>
+          <div style={styles.libraryBadge}>
+            <FaFolderOpen />
+            SMART STUDENTS FOLDER LIBRARY
+          </div>
 
-          <motion.div
-            initial={{ opacity: 0, y: -12 }}
-            animate={{ opacity: 1, y: 0 }}
-            style={styles.libraryBadge}
-          >
-            <FaBookOpen />
-            SMART STUDENTS LIBRARY
-          </motion.div>
-
-          <motion.h1
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.08 }}
-            style={styles.heroTitle}
-          >
+          <h1 style={styles.heroTitle}>
             Your Learning{" "}
-            <span style={styles.heroTitleAccent}>
-              Library
-            </span>
-          </motion.h1>
+            <span style={styles.heroTitleAccent}>Folders</span>
+          </h1>
 
-          <motion.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.15 }}
-            style={styles.heroDescription}
-          >
-            Study material, chapters and resources
-            for your Class {studentClass} syllabus.
-          </motion.p>
+          <p style={styles.heroDescription}>
+            Select a subject folder to open its chapter topics and download or
+            read PDFs for Class {studentClass}.
+          </p>
 
           {/* SEARCH */}
-
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-            style={styles.searchBox}
-          >
-
+          <div style={styles.searchBox}>
             <FaSearch style={styles.searchIcon} />
-
             <input
               value={searchTerm}
-              onChange={(e) =>
-                setSearchTerm(e.target.value)
-              }
-              placeholder="Search chapters, topics or subjects..."
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search subject or chapter topic..."
               style={styles.searchInput}
             />
-
             {searchTerm && (
               <button
+                type="button"
                 onClick={() => setSearchTerm("")}
                 style={styles.clearSearch}
                 aria-label="Clear search"
@@ -444,26 +465,17 @@ const StudentStudyMaterial = () => {
                 <FaTimes />
               </button>
             )}
-
-          </motion.div>
+          </div>
 
           {/* STATS */}
-
           <div style={styles.heroStats}>
-
             <div style={styles.heroStat}>
               <div style={styles.statIcon}>
-                <FaBook />
+                <FaFolder />
               </div>
-
               <div style={styles.statContent}>
-                <strong>
-                  {materials.length}
-                </strong>
-
-                <span>
-                  Resources
-                </span>
+                <strong>{subjectFolders.length}</strong>
+                <span>Subject Folders</span>
               </div>
             </div>
 
@@ -473,15 +485,9 @@ const StudentStudyMaterial = () => {
               <div style={styles.statIcon}>
                 <FaLayerGroup />
               </div>
-
               <div style={styles.statContent}>
-                <strong>
-                  {totalSubjects}
-                </strong>
-
-                <span>
-                  Subjects
-                </span>
+                <strong>{materials.length}</strong>
+                <span>Total PDFs</span>
               </div>
             </div>
 
@@ -491,1205 +497,748 @@ const StudentStudyMaterial = () => {
               <div style={styles.statIcon}>
                 <FaClock />
               </div>
-
               <div style={styles.statContent}>
-                <strong>
-                  24/7
-                </strong>
-
-                <span>
-                  Access
-                </span>
+                <strong>24/7</strong>
+                <span>Access</span>
               </div>
             </div>
-
           </div>
-
         </div>
       </section>
 
-      {/* ===================================================
-          FILTER BAR
-      =================================================== */}
-
-      <div style={styles.filterWrapper}>
-
-        <div style={styles.filterInner}>
-
-          <div style={styles.filterLabel}>
-            <span>SUBJECTS</span>
-          </div>
-
-          <div style={styles.subjectNav}>
-
-            {subjects.map((subject) => {
-
-              const theme =
-                subject === "All"
-                  ? subjectThemes.Default
-                  : getTheme(subject);
-
-              const active =
-                activeSubject === subject;
-
-              return (
-                <motion.button
-                  key={subject}
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() =>
-                    setActiveSubject(subject)
-                  }
-                  style={{
-                    ...styles.subjectButton,
-                    ...(active
-                      ? {
-                          background:
-                            theme.primary,
-                          color: "#fff",
-                          borderColor:
-                            theme.primary,
-                          boxShadow:
-                            `0 5px 14px ${theme.primary}25`,
-                        }
-                      : {}),
-                  }}
-                >
-
-                  <span>
-                    {subject}
-                  </span>
-
-                  {subject !== "All" && (
-                    <span
-                      style={{
-                        ...styles.subjectCount,
-                        background: active
-                          ? "rgba(255,255,255,.18)"
-                          : theme.light,
-                        color: active
-                          ? "#fff"
-                          : theme.primary,
-                      }}
-                    >
-                      {subjectCounts[subject] || 0}
-                    </span>
-                  )}
-
-                </motion.button>
-              );
-            })}
-
-          </div>
-
-        </div>
-      </div>
-
-      {/* ===================================================
-          MAIN CONTENT
-      =================================================== */}
-
+      {/* FULL-SCREEN MAIN WORKSPACE */}
       <main style={styles.main}>
+        {/* TOP PATH / BACK BAR */}
+        <div style={styles.topBar}>
+          <div style={styles.pathArea}>
+            {showingChaptersView && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedSubject) {
+                    goBackToSubjects();
+                  } else {
+                    setSearchTerm("");
+                  }
+                }}
+                style={styles.backButton}
+              >
+                <FaArrowLeft />
+                Back to Subjects
+              </button>
+            )}
 
-        {/* RESULTS HEADER */}
+            <div>
+              <div style={styles.breadcrumb}>
+                <span
+                  style={styles.crumbClickable}
+                  onClick={() => {
+                    if (selectedSubject) goBackToSubjects();
+                    setSearchTerm("");
+                  }}
+                >
+                  Subjects
+                </span>
+                {selectedSubject && (
+                  <>
+                    <span>/</span>
+                    <strong style={{ color: PALETTE.amber }}>
+                      {selectedSubject}
+                    </strong>
+                  </>
+                )}
+              </div>
 
-        <div style={styles.resultsHeader}>
-
-          <div>
-
-            <div style={styles.resultsEyebrow}>
-              CLASS {studentClass} • STUDY MATERIAL
+              <h2 style={styles.sectionHeading}>
+                {!showingChaptersView
+                  ? `Class ${studentClass} — Subject Folders`
+                  : selectedSubject
+                  ? `${selectedSubject} — Chapter & Topic Folders`
+                  : `Search Results for "${searchTerm}"`}
+              </h2>
             </div>
-
-            <h2 style={styles.resultsTitle}>
-              {activeSubject === "All"
-                ? "All Study Materials"
-                : `${activeSubject} Resources`}
-            </h2>
-
-            <p style={styles.resultsSub}>
-              Showing{" "}
-              <strong>
-                {filteredMaterials.length}
-              </strong>{" "}
-              {filteredMaterials.length === 1
-                ? "resource"
-                : "resources"}
-              {searchTerm && (
-                <>
-                  {" "}
-                  matching{" "}
-                  <strong>
-                    "{searchTerm}"
-                  </strong>
-                </>
-              )}
-            </p>
-
           </div>
 
-          {(searchTerm ||
-            activeSubject !== "All") && (
-            <button
-              onClick={resetFilters}
-              style={styles.clearFilters}
-            >
-              <FaTimes />
-              Clear filters
-            </button>
-          )}
-
+          <div style={styles.countPill}>
+            {!showingChaptersView
+              ? `${subjectFolders.length} Folders`
+              : `${chapterGroups.length} Chapters`}
+          </div>
         </div>
 
-        {/* =================================================
-            LOADING
-        ================================================= */}
-
+        {/* BODY */}
         {loading ? (
-
           <div style={styles.loadingArea}>
-
-            <motion.div
-              animate={{ rotate: 360 }}
-              transition={{
-                repeat: Infinity,
-                duration: 1,
-                ease: "linear",
-              }}
-              style={styles.loadingIcon}
-            >
-              <FaBookOpen />
-            </motion.div>
-
-            <h3>
-              Opening your library...
-            </h3>
-
-            <p>
-              Preparing your study resources
-            </p>
-
+            <FaBookOpen style={styles.loadingIcon} />
+            <h3>Opening folders...</h3>
           </div>
-
-        ) : filteredMaterials.length === 0 ? (
-
-          /* =================================================
-             EMPTY
-          ================================================= */
-
-          <motion.div
-            initial={{
-              opacity: 0,
-              y: 15,
-            }}
-            animate={{
-              opacity: 1,
-              y: 0,
-            }}
-            style={styles.emptyState}
-          >
-
-            <div style={styles.emptyIcon}>
-              <FaSearch />
+        ) : !showingChaptersView ? (
+          /* ================= DEFAULT ROOT VIEW: ONLY LIST OF SUBJECT FOLDERS ================= */
+          subjectFolders.length === 0 ? (
+            <div style={styles.emptyState}>
+              <FaFolder style={styles.emptyIcon} />
+              <h3>No subject folders available</h3>
+              <p>No study material has been uploaded for Class {studentClass} yet.</p>
             </div>
-
-            <h2>
-              No materials found
-            </h2>
-
-            <p>
-              No study material matches your
-              current search or subject filter.
-            </p>
-
-            <button
-              onClick={resetFilters}
-              style={styles.resetButton}
-            >
-              View All Materials
-            </button>
-
-          </motion.div>
-
-        ) : (
-
-          /* =================================================
-             SUBJECT SECTIONS
-          ================================================= */
-
-          Object.keys(grouped).map(
-            (subject, sectionIndex) => {
-
-              const theme =
-                getTheme(subject);
-
-              return (
-                <motion.section
-                  key={subject}
-                  initial={{
-                    opacity: 0,
-                    y: 18,
-                  }}
-                  whileInView={{
-                    opacity: 1,
-                    y: 0,
-                  }}
-                  viewport={{
-                    once: true,
-                    margin: "-50px",
-                  }}
-                  transition={{
-                    duration: 0.35,
-                    delay:
-                      sectionIndex * 0.04,
-                  }}
-                  style={
-                    styles.subjectSection
-                  }
-                >
-
-                  {/* SECTION HEADER */}
-
-                  <div
-                    style={
-                      styles.sectionHeader
-                    }
+          ) : (
+            <div style={styles.subjectFolderGrid}>
+              {subjectFolders.map((entry) => {
+                const theme = getSubjectTheme(entry.subject);
+                return (
+                  <motion.button
+                    key={entry.subject}
+                    type="button"
+                    whileHover={{ y: -3 }}
+                    whileTap={{ scale: 0.98 }}
+                    onClick={() => openSubjectFolder(entry.subject)}
+                    style={{
+                      ...styles.subjectFolderCard,
+                      background: theme.soft,
+                      borderColor: `${theme.primary}38`,
+                    }}
                   >
-
-                    <div
-                      style={
-                        styles.sectionTitleLeft
-                      }
-                    >
-
+                    <div style={styles.folderCardTop}>
                       <div
                         style={{
-                          ...styles.subjectIcon,
-                          background:
-                            theme.light,
-                          color:
-                            theme.primary,
+                          ...styles.folderGlyphBox,
+                          background: theme.light,
+                          color: theme.primary,
                         }}
                       >
-                        <FaBookOpen />
+                        <FaFolder />
                       </div>
-
-                      <div>
-
-                        <h2
-                          style={
-                            styles.sectionTitle
-                          }
-                        >
-                          {subject}
-                        </h2>
-
-                        <p
-                          style={
-                            styles.sectionSub
-                          }
-                        >
-                          {
-                            grouped[subject]
-                              .length
-                          }{" "}
-                          {grouped[subject]
-                            .length === 1
-                            ? "resource"
-                            : "resources"}
-                        </p>
-
-                      </div>
-
+                      <span
+                        style={{
+                          ...styles.folderBadge,
+                          background: theme.light,
+                          color: theme.primary,
+                        }}
+                      >
+                        {entry.pdfCount} {entry.pdfCount === 1 ? "PDF" : "PDFs"}
+                      </span>
                     </div>
 
-                    <div
-                      style={{
-                        ...styles.sectionLine,
-                        background:
-                          `linear-gradient(
-                            90deg,
-                            ${theme.primary}35,
-                            transparent
-                          )`,
-                      }}
-                    />
+                    <div style={styles.folderName}>{entry.subject}</div>
+                    <div style={styles.folderSubInfo}>
+                      {entry.chapterCount}{" "}
+                      {entry.chapterCount === 1 ? "Chapter" : "Chapters"}
+                    </div>
+                  </motion.button>
+                );
+              })}
+            </div>
+          )
+        ) : /* ================= OPENED SUBJECT: LIST OF CHAPTER FOLDERS & TOPICS ================= */
+        chapterGroups.length === 0 ? (
+          <div style={styles.emptyState}>
+            <FaSearch style={styles.emptyIcon} />
+            <h3>No chapters or topics found</h3>
+            <p>Try another keyword or go back to all subjects.</p>
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedSubject) goBackToSubjects();
+                setSearchTerm("");
+              }}
+              style={styles.resetButton}
+            >
+              Back to Subjects
+            </button>
+          </div>
+        ) : (
+          <div style={styles.chapterGrid}>
+            {chapterGroups.map((group) => {
+              const theme = getSubjectTheme(group.subject);
+              const isMulti = group.files.length > 1;
 
+              return (
+                <article
+                  key={group.key}
+                  style={{
+                    ...styles.chapterCard,
+                    background: theme.soft,
+                    borderColor: isMulti ? `${theme.primary}66` : "#E2E8F0",
+                  }}
+                >
+                  <div style={styles.chapterTop}>
+                    <div style={styles.chapterTitleRow}>
+                      <div
+                        style={{
+                          ...styles.chapterFolderIcon,
+                          background: theme.light,
+                          color: theme.primary,
+                        }}
+                      >
+                        {isMulti ? <FaFolderOpen /> : <FaFolder />}
+                      </div>
+                      <div>
+                        <h3 style={styles.chapterTitle}>{group.title}</h3>
+                        <div style={styles.chapterMeta}>
+                          <span>{group.subject}</span>
+                          <span>•</span>
+                          <span>Class {studentClass}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {isMulti && (
+                      <span
+                        style={{
+                          ...styles.multiChip,
+                          background: theme.light,
+                          color: theme.primary,
+                        }}
+                      >
+                        {group.files.length} PDFs
+                      </span>
+                    )}
                   </div>
 
-                  {/* MATERIAL GRID */}
+                  {/* TOPIC / PDF FILES LIST WITH READ & DOWNLOAD ALWAYS VISIBLE */}
+                  <div style={styles.topicList}>
+                    {group.files.map((pdfItem, idx) => {
+                      const itemId = pdfItem.id || pdfItem._id || idx;
+                      const isDownloading = downloadingId === itemId;
 
-                  <div style={styles.grid}>
-
-                    {grouped[subject].map(
-                      (item, index) => (
-
-                        <motion.article
-                          key={item.id}
-                          initial={{
-                            opacity: 0,
-                            y: 12,
-                          }}
-                          whileInView={{
-                            opacity: 1,
-                            y: 0,
-                          }}
-                          viewport={{
-                            once: true,
-                          }}
-                          transition={{
-                            delay:
-                              index * 0.035,
-                          }}
-                          whileHover={{
-                            y: -4,
-                          }}
-                          style={{
-                            ...styles.materialCard,
-                            background:
-                              theme.soft,
-                          }}
-                        >
-
-                          {/* CARD TOP */}
-
-                          <div
-                            style={
-                              styles.cardTop
-                            }
-                          >
-
-                            <div
+                      return (
+                        <div key={itemId} style={styles.topicRow}>
+                          <div style={styles.topicInfo}>
+                            <FaFilePdf
                               style={{
-                                ...styles.pdfIcon,
-                                background:
-                                  theme.primary,
+                                color: theme.primary,
+                                flexShrink: 0,
                               }}
-                            >
-                              <FaFilePdf />
-                            </div>
-
-                            <div
-                              style={
-                                styles.cardTag
-                              }
-                            >
-                              PDF
-                            </div>
-
+                            />
+                            <span style={styles.topicLabel}>
+                              {isMulti
+                                ? `Topic / Part ${idx + 1}`
+                                : group.title}
+                            </span>
                           </div>
 
-                          {/* CONTENT */}
-
-                          <div
-                            style={
-                              styles.cardBody
-                            }
-                          >
-
-                            <h3
-                              style={
-                                styles.fileTitle
-                              }
-                              title={item.title}
-                            >
-                              {item.title}
-                            </h3>
-
-                            <div
-                              style={
-                                styles.fileMeta
-                              }
-                            >
-
-                              <span>
-                                <FaBookOpen />
-                                {subject}
-                              </span>
-
-                              <span>
-                                Class{" "}
-                                {studentClass}
-                              </span>
-
-                            </div>
-
-                          </div>
-
-                          {/* ACTIONS */}
-
-                          <div
-                            style={
-                              styles.cardFooter
-                            }
-                          >
-
+                          <div style={styles.topicActions}>
                             <button
+                              type="button"
                               onClick={() =>
                                 openReader(
-                                  item.file_path,
-                                  item.title
+                                  pdfItem.file_path,
+                                  pdfItem.title || group.title
                                 )
                               }
                               style={{
-                                ...styles.readButton,
-                                background:
-                                  theme.primary,
+                                ...styles.readBtn,
+                                background: theme.primary,
                               }}
                             >
-                              Read Material
+                              Read
                               <FaArrowRight />
                             </button>
 
                             <button
+                              type="button"
                               onClick={() =>
                                 downloadPDF(
-                                  item.file_path,
-                                  item.title,
-                                  item.id
+                                  pdfItem.file_path,
+                                  pdfItem.title || group.title,
+                                  itemId
                                 )
                               }
-                              disabled={
-                                downloadingId ===
-                                item.id
-                              }
-                              style={
-                                styles.downloadButton
-                              }
+                              disabled={isDownloading}
+                              style={styles.downloadBtn}
                               title="Download PDF"
                             >
-
-                              {downloadingId ===
-                              item.id ? (
-                                <motion.span
-                                  animate={{
-                                    rotate: 360,
-                                  }}
-                                  transition={{
-                                    repeat:
-                                      Infinity,
-                                    duration:
-                                      0.8,
-                                    ease:
-                                      "linear",
-                                  }}
-                                  style={{
-                                    display:
-                                      "flex",
-                                  }}
-                                >
-                                  <FaDownload />
-                                </motion.span>
-                              ) : (
-                                <FaDownload />
-                              )}
-
+                              <FaDownload />
+                              <span>
+                                {isDownloading ? "..." : "Download"}
+                              </span>
                             </button>
-
                           </div>
-
-                        </motion.article>
-
-                      )
-                    )}
-
+                        </div>
+                      );
+                    })}
                   </div>
-
-                </motion.section>
+                </article>
               );
-            }
-          )
+            })}
+          </div>
         )}
-
-        <div
-          style={{
-            height: "70px",
-          }}
-        />
-
       </main>
-
     </div>
   );
 };
 
 /* =========================================================
-   STYLES
+   STYLES (FULL WIDTH, NO BLUE, FOLDER-FOCUSED)
 ========================================================= */
 
 const styles = {
-
-  /* =======================================================
-     PAGE
-  ======================================================= */
-
   page: {
     minHeight: "100vh",
     width: "100%",
     background: "#F8FAFC",
     fontFamily:
       "'Inter', 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-    overflowX: "hidden",
     color: "#0F172A",
+    boxSizing: "border-box",
   },
-
-  /* =======================================================
-     HERO
-  ======================================================= */
-
+  viewerOverlay: {
+    position: "fixed",
+    inset: 0,
+    zIndex: 200,
+    background: "#0F172A",
+    display: "flex",
+    flexDirection: "column",
+  },
+  viewerHeader: {
+    height: "64px",
+    padding: "0 24px",
+    background: "#1E293B",
+    color: "#FFFFFF",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderBottom: "1px solid rgba(255,255,255,0.12)",
+  },
+  viewerLeft: {
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+    minWidth: 0,
+  },
+  viewerPdfIcon: {
+    width: "38px",
+    height: "38px",
+    borderRadius: "10px",
+    background: PALETTE.amberLight,
+    color: PALETTE.amber,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: "16px",
+    flexShrink: 0,
+  },
+  viewerTitle: {
+    fontSize: "15px",
+    fontWeight: 700,
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  viewerSub: {
+    fontSize: "12px",
+    color: "#CBD5E1",
+  },
+  closeButton: {
+    width: "38px",
+    height: "38px",
+    borderRadius: "10px",
+    border: "1px solid rgba(255,255,255,0.18)",
+    background: "rgba(255,255,255,0.08)",
+    color: "#FFFFFF",
+    cursor: "pointer",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: "15px",
+  },
+  iframe: {
+    flex: 1,
+    width: "100%",
+    border: "none",
+    background: "#FFFFFF",
+  },
   hero: {
     position: "relative",
     overflow: "hidden",
+    width: "100%",
     background:
-      "linear-gradient(135deg, #0B1220 0%, #111827 48%, #1E1B4B 100%)",
-    color: "#fff",
+      "linear-gradient(135deg, #1C1917 0%, #292524 55%, #451A03 100%)",
+    color: "#FFFFFF",
   },
-
-  heroGlowOne: {
+  heroGlowWarm: {
     position: "absolute",
-    width: "480px",
-    height: "480px",
+    width: "460px",
+    height: "460px",
     borderRadius: "50%",
-    background:
-      "rgba(79,70,229,0.14)",
-    filter: "blur(90px)",
-    top: "-280px",
-    right: "-100px",
+    background: "rgba(217, 119, 6, 0.18)",
+    filter: "blur(95px)",
+    top: "-220px",
+    right: "-80px",
     pointerEvents: "none",
   },
-
-  heroGlowTwo: {
-    position: "absolute",
-    width: "380px",
-    height: "380px",
-    borderRadius: "50%",
-    background:
-      "rgba(37,99,235,0.10)",
-    filter: "blur(90px)",
-    bottom: "-260px",
-    left: "-130px",
-    pointerEvents: "none",
-  },
-
   heroInner: {
     position: "relative",
     zIndex: 2,
     width: "100%",
-    margin: "0 auto",
-    padding:
-      "58px clamp(20px, 4vw, 60px) 46px",
+    padding: "48px clamp(18px, 3.5vw, 56px) 38px",
     boxSizing: "border-box",
     textAlign: "center",
   },
-
   libraryBadge: {
     display: "inline-flex",
     alignItems: "center",
     gap: "8px",
-    padding: "8px 14px",
+    padding: "7px 14px",
     borderRadius: "999px",
-    background:
-      "rgba(255,255,255,0.07)",
-    border:
-      "1px solid rgba(255,255,255,0.11)",
-    color: "#CBD5E1",
-    fontSize: "10px",
-    fontWeight: "800",
-    letterSpacing: "1.1px",
+    background: "rgba(255,255,255,0.08)",
+    border: "1px solid rgba(255,255,255,0.14)",
+    color: "#FDE68A",
+    fontSize: "11px",
+    fontWeight: 800,
+    letterSpacing: "1px",
   },
-
   heroTitle: {
-    fontSize:
-      "clamp(36px, 5.5vw, 62px)",
-    lineHeight: 1.04,
-    margin: "20px 0 13px",
-    fontWeight: "900",
-    letterSpacing: "-2.5px",
+    fontSize: "clamp(32px, 4.8vw, 54px)",
+    lineHeight: 1.08,
+    margin: "16px 0 10px",
+    fontWeight: 900,
+    letterSpacing: "-1.8px",
   },
-
   heroTitleAccent: {
-    color: "#818CF8",
+    color: "#FBBF24",
   },
-
   heroDescription: {
-    maxWidth: "650px",
+    maxWidth: "720px",
     margin: "0 auto",
-    color: "#CBD5E1",
+    color: "#E7E5E4",
     fontSize: "15px",
-    lineHeight: 1.7,
+    lineHeight: 1.6,
   },
-
-  /* =======================================================
-     SEARCH
-  ======================================================= */
-
   searchBox: {
     position: "relative",
-    width: "min(760px, 100%)",
-    margin: "30px auto 26px",
+    width: "100%",
+    maxWidth: "860px",
+    margin: "24px auto 20px",
   },
-
   searchIcon: {
     position: "absolute",
-    left: "21px",
+    left: "20px",
     top: "50%",
     transform: "translateY(-50%)",
-    color: "#64748B",
-    fontSize: "16px",
+    color: "#78716C",
+    fontSize: "15px",
     zIndex: 2,
   },
-
   searchInput: {
     width: "100%",
-    height: "60px",
+    height: "54px",
     boxSizing: "border-box",
-    padding: "0 58px",
-    borderRadius: "15px",
-    border:
-      "1px solid rgba(255,255,255,.12)",
+    padding: "0 52px",
+    borderRadius: "14px",
+    border: "1px solid rgba(255,255,255,0.16)",
     outline: "none",
     background: "#FFFFFF",
     color: "#0F172A",
     fontSize: "15px",
-    fontWeight: "600",
-    boxShadow:
-      "0 18px 45px rgba(0,0,0,.20)",
+    fontWeight: 600,
+    boxShadow: "0 14px 34px rgba(0,0,0,0.22)",
   },
-
   clearSearch: {
     position: "absolute",
     right: "12px",
     top: "50%",
     transform: "translateY(-50%)",
-    width: "35px",
-    height: "35px",
+    width: "34px",
+    height: "34px",
     borderRadius: "9px",
     border: "none",
     background: "#F1F5F9",
-    color: "#64748B",
+    color: "#475569",
     cursor: "pointer",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
   },
-
-  /* =======================================================
-     HERO STATS
-  ======================================================= */
-
   heroStats: {
     display: "flex",
     justifyContent: "center",
     alignItems: "center",
-    gap: "32px",
-    marginTop: "15px",
+    gap: "28px",
+    flexWrap: "wrap",
   },
-
   heroStat: {
     display: "flex",
     alignItems: "center",
     gap: "10px",
     textAlign: "left",
   },
-
   statIcon: {
-    width: "35px",
-    height: "35px",
+    width: "36px",
+    height: "36px",
     borderRadius: "10px",
-    background:
-      "rgba(255,255,255,.07)",
-    border:
-      "1px solid rgba(255,255,255,.08)",
+    background: "rgba(255,255,255,0.08)",
+    border: "1px solid rgba(255,255,255,0.12)",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    color: "#A5B4FC",
-    fontSize: "13px",
+    color: "#FBBF24",
+    fontSize: "14px",
   },
-
   statContent: {
     display: "flex",
     flexDirection: "column",
-    gap: "2px",
+    gap: "1px",
   },
-
   heroDivider: {
-    height: "30px",
+    height: "28px",
     width: "1px",
-    background:
-      "rgba(255,255,255,.13)",
+    background: "rgba(255,255,255,0.15)",
   },
-
-  /* =======================================================
-     FILTER
-  ======================================================= */
-
-  filterWrapper: {
-    position: "sticky",
-    top: 0,
-    zIndex: 50,
-    background:
-      "rgba(255,255,255,.96)",
-    backdropFilter: "blur(14px)",
-    borderBottom:
-      "1px solid #E2E8F0",
-  },
-
-  filterInner: {
-    width: "100%",
-    margin: "0 auto",
-    padding:
-      "12px clamp(16px, 3vw, 45px)",
-    boxSizing: "border-box",
-    display: "flex",
-    alignItems: "center",
-    gap: "18px",
-  },
-
-  filterLabel: {
-    flexShrink: 0,
-    color: "#94A3B8",
-    fontSize: "9px",
-    fontWeight: "900",
-    letterSpacing: "1px",
-  },
-
-  subjectNav: {
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-    overflowX: "auto",
-    scrollbarWidth: "none",
-    width: "100%",
-    paddingBottom: "1px",
-  },
-
-  subjectButton: {
-    flexShrink: 0,
-    display: "flex",
-    alignItems: "center",
-    gap: "7px",
-    padding: "8px 12px",
-    borderRadius: "9px",
-    border:
-      "1px solid #E2E8F0",
-    background: "#FFFFFF",
-    color: "#475569",
-    fontSize: "11px",
-    fontWeight: "800",
-    cursor: "pointer",
-    transition:
-      "all .2s ease",
-  },
-
-  subjectCount: {
-    minWidth: "19px",
-    height: "19px",
-    borderRadius: "6px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: "9px",
-    fontWeight: "900",
-  },
-
-  /* =======================================================
-     MAIN
-     FULL WIDTH
-  ======================================================= */
-
   main: {
     width: "100%",
-    margin: "0",
-    padding:
-      "0 clamp(18px, 3.5vw, 55px)",
+    padding: "28px clamp(16px, 3vw, 48px) 64px",
     boxSizing: "border-box",
   },
-
-  /* =======================================================
-     RESULTS
-  ======================================================= */
-
-  resultsHeader: {
+  topBar: {
     display: "flex",
     justifyContent: "space-between",
-    alignItems: "flex-end",
-    gap: "20px",
-    padding:
-      "32px 0 4px",
-  },
-
-  resultsEyebrow: {
-    color: "#6366F1",
-    fontSize: "9px",
-    fontWeight: "900",
-    letterSpacing: "1px",
-    marginBottom: "5px",
-  },
-
-  resultsTitle: {
-    margin: 0,
-    color: "#0F172A",
-    fontSize: "25px",
-    fontWeight: "900",
-    letterSpacing: "-0.7px",
-  },
-
-  resultsSub: {
-    margin: "5px 0 0",
-    color: "#64748B",
-    fontSize: "12px",
-  },
-
-  clearFilters: {
-    display: "flex",
-    alignItems: "center",
-    gap: "7px",
-    padding: "9px 12px",
-    borderRadius: "9px",
-    border:
-      "1px solid #E2E8F0",
-    background: "#FFFFFF",
-    color: "#475569",
-    fontSize: "11px",
-    fontWeight: "800",
-    cursor: "pointer",
-  },
-
-  /* =======================================================
-     SECTION
-  ======================================================= */
-
-  subjectSection: {
-    marginTop: "34px",
-  },
-
-  sectionHeader: {
-    display: "flex",
-    alignItems: "center",
-    gap: "18px",
-    marginBottom: "16px",
-  },
-
-  sectionTitleLeft: {
-    display: "flex",
-    alignItems: "center",
-    gap: "11px",
-    flexShrink: 0,
-  },
-
-  subjectIcon: {
-    width: "42px",
-    height: "42px",
-    borderRadius: "11px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: "16px",
-  },
-
-  sectionTitle: {
-    margin: 0,
-    color: "#0F172A",
-    fontSize: "18px",
-    fontWeight: "900",
-  },
-
-  sectionSub: {
-    margin: "3px 0 0",
-    color: "#94A3B8",
-    fontSize: "10px",
-    fontWeight: "600",
-  },
-
-  sectionLine: {
-    flex: 1,
-    height: "1px",
-    borderRadius: "10px",
-  },
-
-  /* =======================================================
-     GRID
-  ======================================================= */
-
-  grid: {
-    display: "grid",
-
-    /*
-     * Full width + wider cards
-     */
-    gridTemplateColumns:
-      "repeat(auto-fill, minmax(300px, 1fr))",
-
-    gap: "16px",
-  },
-
-  /* =======================================================
-     CARD
-  ======================================================= */
-
-  materialCard: {
-    border:
-      "1px solid #E2E8F0",
-    borderRadius: "16px",
-    padding: "18px",
-    minHeight: "188px",
-    display: "flex",
-    flexDirection: "column",
-    boxSizing: "border-box",
-    boxShadow:
-      "0 3px 14px rgba(15,23,42,.035)",
-    transition:
-      "box-shadow .25s ease, border-color .25s ease",
-  },
-
-  cardTop: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  pdfIcon: {
-    width: "42px",
-    height: "42px",
-    borderRadius: "11px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    color: "#fff",
-    fontSize: "17px",
-    boxShadow:
-      "0 5px 12px rgba(15,23,42,.12)",
-  },
-
-  cardTag: {
-    padding: "5px 8px",
-    borderRadius: "6px",
-    background: "#FFFFFF",
-    border:
-      "1px solid #E2E8F0",
-    color: "#64748B",
-    fontSize: "8px",
-    fontWeight: "900",
-    letterSpacing: ".6px",
-  },
-
-  cardBody: {
-    flex: 1,
-    paddingTop: "14px",
-    minWidth: 0,
-  },
-
-  fileTitle: {
-    margin: 0,
-    color: "#1E293B",
-    fontSize: "15px",
-    fontWeight: "800",
-    lineHeight: 1.45,
-
-    /*
-     * Keep cards uniform
-     */
-    display: "-webkit-box",
-    WebkitLineClamp: 2,
-    WebkitBoxOrient: "vertical",
-    overflow: "hidden",
-  },
-
-  fileMeta: {
-    display: "flex",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: "10px",
-    marginTop: "10px",
-    color: "#94A3B8",
-    fontSize: "10px",
-    fontWeight: "700",
+    gap: "14px",
+    paddingBottom: "18px",
+    marginBottom: "24px",
+    borderBottom: "1px solid #E2E8F0",
   },
-
-  cardFooter: {
+  pathArea: {
     display: "flex",
+    alignItems: "center",
+    gap: "14px",
+    flexWrap: "wrap",
+  },
+  backButton: {
+    display: "inline-flex",
+    alignItems: "center",
     gap: "8px",
-    alignItems: "center",
-    marginTop: "16px",
-  },
-
-  readButton: {
-    flex: 1,
-    height: "39px",
-    border: "none",
-    borderRadius: "9px",
-    color: "#fff",
-    fontSize: "11px",
-    fontWeight: "800",
-    cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: "7px",
-  },
-
-  downloadButton: {
-    width: "39px",
-    height: "39px",
-    flexShrink: 0,
-    borderRadius: "9px",
+    padding: "9px 15px",
+    borderRadius: "10px",
+    border: "1px solid #CBD5E1",
     background: "#FFFFFF",
-    border:
-      "1px solid #CBD5E1",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    color: "#334155",
-    fontSize: "12px",
+    color: "#0F172A",
+    fontSize: "13px",
+    fontWeight: 700,
     cursor: "pointer",
   },
-
-  /* =======================================================
-     LOADING
-  ======================================================= */
-
-  loadingArea: {
-    minHeight: "350px",
+  breadcrumb: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    fontSize: "12px",
+    color: "#64748B",
+    marginBottom: "4px",
+  },
+  crumbClickable: {
+    textDecoration: "underline",
+    cursor: "pointer",
+    fontWeight: 600,
+  },
+  sectionHeading: {
+    margin: 0,
+    fontSize: "23px",
+    fontWeight: 800,
+    letterSpacing: "-0.4px",
+  },
+  countPill: {
+    padding: "6px 14px",
+    borderRadius: "999px",
+    background: PALETTE.amberLight,
+    color: PALETTE.amber,
+    fontSize: "12px",
+    fontWeight: 800,
+  },
+  subjectFolderGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+    gap: "18px",
+  },
+  subjectFolderCard: {
+    border: "1.5px solid #E2E8F0",
+    borderRadius: "16px",
+    padding: "20px",
+    textAlign: "left",
+    cursor: "pointer",
     display: "flex",
     flexDirection: "column",
-    justifyContent: "center",
+    gap: "10px",
+    boxShadow: "0 6px 18px rgba(15, 23, 42, 0.04)",
+  },
+  folderCardTop: {
+    display: "flex",
+    justifyContent: "space-between",
     alignItems: "center",
+  },
+  folderGlyphBox: {
+    width: "46px",
+    height: "46px",
+    borderRadius: "12px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: "22px",
+  },
+  folderBadge: {
+    fontSize: "11px",
+    fontWeight: 800,
+    padding: "4px 10px",
+    borderRadius: "999px",
+  },
+  folderName: {
+    fontSize: "18px",
+    fontWeight: 800,
+    color: "#0F172A",
+  },
+  folderSubInfo: {
+    fontSize: "13px",
+    fontWeight: 600,
     color: "#64748B",
   },
-
-  loadingIcon: {
-    width: "52px",
-    height: "52px",
-    borderRadius: "14px",
-    background: "#EEF2FF",
-    color: "#4F46E5",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: "21px",
+  chapterGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))",
+    gap: "18px",
   },
-
-  /* =======================================================
-     EMPTY
-  ======================================================= */
-
-  emptyState: {
-    minHeight: "400px",
+  chapterCard: {
+    border: "1px solid #E2E8F0",
+    borderRadius: "16px",
+    padding: "18px",
     display: "flex",
     flexDirection: "column",
-    justifyContent: "center",
-    alignItems: "center",
-    textAlign: "center",
-    padding: "30px",
+    gap: "14px",
+    boxShadow: "0 6px 20px rgba(15, 23, 42, 0.04)",
   },
-
-  emptyIcon: {
-    width: "68px",
-    height: "68px",
-    borderRadius: "18px",
-    background: "#EEF2FF",
-    color: "#6366F1",
+  chapterTop: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: "10px",
+  },
+  chapterTitleRow: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: "12px",
+  },
+  chapterFolderIcon: {
+    width: "40px",
+    height: "40px",
+    borderRadius: "11px",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    fontSize: "23px",
-  },
-
-  resetButton: {
-    marginTop: "15px",
-    border: "none",
-    background: "#4F46E5",
-    color: "#fff",
-    padding: "10px 17px",
-    borderRadius: "9px",
-    fontWeight: "800",
-    cursor: "pointer",
-    fontSize: "11px",
-  },
-
-  /* =======================================================
-     PDF VIEWER
-     EXACT SAME FUNCTIONALITY
-  ======================================================= */
-
-  viewerOverlay: {
-    position: "fixed",
-    inset: 0,
-    zIndex: 99999,
-    background: "#0F172A",
-    display: "flex",
-    flexDirection: "column",
-  },
-
-  viewerHeader: {
-    height: "66px",
+    fontSize: "18px",
     flexShrink: 0,
-    background: "#111827",
-    borderBottom:
-      "1px solid rgba(255,255,255,.08)",
+  },
+  chapterTitle: {
+    margin: 0,
+    fontSize: "16px",
+    fontWeight: 800,
+    lineHeight: 1.35,
+  },
+  chapterMeta: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    fontSize: "12px",
+    color: "#64748B",
+    fontWeight: 600,
+    marginTop: "3px",
+  },
+  multiChip: {
+    fontSize: "11px",
+    fontWeight: 800,
+    padding: "4px 9px",
+    borderRadius: "999px",
+    flexShrink: 0,
+  },
+  topicList: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    paddingTop: "10px",
+    borderTop: "1px solid #E2E8F0",
+  },
+  topicRow: {
+    background: "#FFFFFF",
+    border: "1px solid #E2E8F0",
+    borderRadius: "11px",
+    padding: "9px 12px",
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: "0 18px",
-    color: "#fff",
-    boxSizing: "border-box",
+    gap: "10px",
+    flexWrap: "wrap",
   },
-
-  viewerLeft: {
+  topicInfo: {
     display: "flex",
     alignItems: "center",
-    gap: "11px",
+    gap: "8px",
     minWidth: 0,
   },
-
-  viewerPdfIcon: {
-    width: "37px",
-    height: "37px",
-    borderRadius: "10px",
-    background: "#EF4444",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-
-  viewerTitle: {
+  topicLabel: {
     fontSize: "13px",
-    fontWeight: "800",
-    whiteSpace: "nowrap",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    maxWidth: "65vw",
+    fontWeight: 700,
+    color: "#1E293B",
   },
-
-  viewerSub: {
-    color: "#94A3B8",
-    fontSize: "9px",
-    marginTop: "2px",
-  },
-
-  closeButton: {
-    width: "38px",
-    height: "38px",
-    borderRadius: "11px",
-    border:
-      "1px solid rgba(255,255,255,.1)",
-    background:
-      "rgba(255,255,255,.08)",
-    color: "#fff",
+  topicActions: {
     display: "flex",
     alignItems: "center",
-    justifyContent: "center",
-    cursor: "pointer",
-    flexShrink: 0,
+    gap: "8px",
   },
-
-  iframe: {
-    width: "100%",
-    height: "100%",
-    flex: 1,
+  readBtn: {
     border: "none",
-    background: "#fff",
+    borderRadius: "8px",
+    padding: "7px 12px",
+    color: "#FFFFFF",
+    fontSize: "12px",
+    fontWeight: 700,
+    cursor: "pointer",
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+  },
+  downloadBtn: {
+    border: "1px solid #CBD5E1",
+    borderRadius: "8px",
+    padding: "6px 11px",
+    background: "#F8FAFC",
+    color: "#0F172A",
+    fontSize: "12px",
+    fontWeight: 700,
+    cursor: "pointer",
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+  },
+  loadingArea: {
+    textAlign: "center",
+    padding: "64px 20px",
+    color: "#64748B",
+  },
+  loadingIcon: {
+    fontSize: "28px",
+    color: PALETTE.amber,
+    marginBottom: "8px",
+  },
+  emptyState: {
+    textAlign: "center",
+    padding: "60px 20px",
+    background: "#FFFFFF",
+    borderRadius: "16px",
+    border: "1px solid #E2E8F0",
+  },
+  emptyIcon: {
+    fontSize: "28px",
+    color: PALETTE.amber,
+    marginBottom: "8px",
+  },
+  resetButton: {
+    marginTop: "14px",
+    padding: "10px 18px",
+    borderRadius: "10px",
+    border: "none",
+    background: PALETTE.amber,
+    color: "#FFFFFF",
+    fontSize: "13px",
+    fontWeight: 700,
+    cursor: "pointer",
   },
 };
 

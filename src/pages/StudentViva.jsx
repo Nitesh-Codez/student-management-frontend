@@ -123,7 +123,7 @@ const normalizeAvailableViva = (row) => {
   return {
     id: row.id ?? row.viva_id,
     attempt_id:
-      row.attempt_id ?? row.attemptId ?? row.active_attempt_id ?? row.id ?? row.viva_id,
+      row.attempt_id ?? row.attemptId ?? row.active_attempt_id ?? null,
     title: row.title || "Viva",
     class_name: row.class_name ?? row.className ?? "",
     subject: row.subject || "General",
@@ -179,7 +179,6 @@ function sanitizeSingleQuestion(rawText) {
     .replace(/\s+/g, " ")
     .trim();
 
-  // Keep strictly one question sentence if model emits multiple questions
   const firstQuestionMatch = cleaned.match(/[^?]+\?/);
   if (firstQuestionMatch) {
     return firstQuestionMatch[0].trim();
@@ -205,7 +204,7 @@ async function callGroqChat(messages) {
         body: JSON.stringify({
           model: GROQ_MODEL,
           messages,
-          temperature: 0.5,
+          temperature: 0.65,
           max_tokens: 220,
         }),
       }),
@@ -236,12 +235,12 @@ async function generateQuestionFromModel({
     {
       role: "system",
       content:
-        "You are a viva examiner. Ask ONLY ONE single short question at a time. Never combine two questions or ask follow-up parts in the same question. No intro, no numbering, no extra text.",
+        "You are a viva examiner. Ask ONLY ONE single short question at a time from a random angle on the given focus. Never combine two questions or ask follow-up parts in the same question. No intro, no numbering, no extra text.",
     },
     {
       role: "user",
       content: `Class: ${viva.class_name || "10th"}, Subject: ${viva.subject}, Difficulty: ${viva.difficulty || "Medium"}.
-Topic guide: "${topic}".
+Random focus: "${topic}".
 Question ${questionNumber} of ${viva.total_questions}.
 Already asked questions: ${JSON.stringify(askedQuestions)}.
 Output ONLY one single question.`,
@@ -270,7 +269,7 @@ async function generateReplyFromModel({
     },
     {
       role: "user",
-      content: `Subject: ${viva.subject}, Class: ${viva.class_name || "10th"}, Topic: "${topic}".
+      content: `Subject: ${viva.subject}, Class: ${viva.class_name || "10th"}, Focus: "${topic}".
 Question: "${question}"
 Student answered: "${cleanAns}"
 Is last question: ${isLastQuestion ? "yes" : "no"}.
@@ -282,7 +281,7 @@ Output ONLY the spoken reply.`,
 }
 
 // --------------------------------------------------
-// 3D SMARTBOT PANEL (3D BODY + BLINKING/TRACKING EYES)
+// 3D SMARTBOT PANEL (WINDOW 1 OF 2)
 // --------------------------------------------------
 
 function VivaBot3DPanel({
@@ -315,7 +314,6 @@ function VivaBot3DPanel({
         <div className="viva-3d-orbit-a" style={vivaStyles.bot3DOrbitA} />
         <div className="viva-3d-orbit-b" style={vivaStyles.bot3DOrbitB} />
 
-        {/* 3D Head + 3D Torso/Shoulders Body */}
         <div
           className={isSpeaking ? "viva-3d-talk" : ""}
           style={vivaStyles.bot3DCharacter}
@@ -405,13 +403,21 @@ function StudentViva({ userId, studentName, studentClass }) {
   const [askedQuestions, setAskedQuestions] = useState([]);
   const [qaPairs, setQaPairs] = useState([]);
   const [vivaError, setVivaError] = useState("");
+
+  // Spoken answer: live transcript + recognized answer
+  const [liveTranscript, setLiveTranscript] = useState("");
   const [answerText, setAnswerText] = useState("");
+  const [recognizedAnswer, setRecognizedAnswer] = useState("");
+  const [reviewedAnswer, setReviewedAnswer] = useState("");
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [sessionDone, setSessionDone] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
+  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
+  const [finalReport, setFinalReport] = useState(null);
 
   // Timer + center 6 -> 0 silence counter
   const [remainingSeconds, setRemainingSeconds] = useState(VIVA_DURATION_SECONDS);
@@ -419,7 +425,7 @@ function StudentViva({ userId, studentName, studentClass }) {
   const [userCurrentlySpeaking, setUserCurrentlySpeaking] = useState(false);
   const [pupilOffset, setPupilOffset] = useState({ x: 0, y: 0 });
 
-  // Student Camera + Straight Face + Single Person + 5 Admin Snapshot Captures
+  // Student Camera + Straight Face + Single Person + 5 Admin Snapshot Captures (WINDOW 2 OF 2)
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const canvasRef = useRef(null);
@@ -439,8 +445,10 @@ function StudentViva({ userId, studentName, studentClass }) {
   const lastSwitchTsRef = useRef(0);
 
   const recognitionRef = useRef(null);
+  const startListeningRef = useRef(null);
   const shouldListenRef = useRef(false);
   const answerRef = useRef("");
+  const advancingRef = useRef(false);
   const silenceIntervalRef = useRef(null);
   const silenceTimeoutRef = useRef(null);
   const speechResumeTimerRef = useRef(null);
@@ -482,7 +490,6 @@ function StudentViva({ userId, studentName, studentClass }) {
     }
   }, []);
 
-  // Eye monitoring gaze tracking
   useEffect(() => {
     const onPointerMove = (e) => {
       const cx = window.innerWidth / 2;
@@ -510,7 +517,6 @@ function StudentViva({ userId, studentName, studentClass }) {
     setSilenceNumber(null);
   }, []);
 
-  // Start 6 -> 0 center number counter when nobody is speaking
   const startSixToZeroSilenceCounter = useCallback(() => {
     clearSilenceCounter();
     if (
@@ -565,7 +571,6 @@ function StudentViva({ userId, studentName, studentClass }) {
     userCurrentlySpeaking,
   ]);
 
-  // If interrupted / student speaks, reset 6 -> 0 counter and restart from 6 once silence returns
   const handleStudentInterruptOrSpeak = useCallback(() => {
     setUserCurrentlySpeaking(true);
     clearSilenceCounter();
@@ -577,6 +582,10 @@ function StudentViva({ userId, studentName, studentClass }) {
 
   const handleStudentSilenceResume = useCallback(() => {
     setUserCurrentlySpeaking(false);
+    setLiveTranscript("");
+    if (answerRef.current.trim()) {
+      setRecognizedAnswer(answerRef.current.trim());
+    }
     if (speechResumeTimerRef.current) {
       clearTimeout(speechResumeTimerRef.current);
     }
@@ -593,7 +602,8 @@ function StudentViva({ userId, studentName, studentClass }) {
     setCameraReady(false);
   }, []);
 
-  const captureAdminSnapshot = useCallback(async () => {
+  // Local snapshot capture for admin count without hitting /answer endpoint
+  const captureAdminSnapshot = useCallback(() => {
     if (photosCapturedRef.current >= MAX_ADMIN_PHOTOS) return;
     const videoEl = videoRef.current;
     if (!videoEl || videoEl.readyState < 2) return;
@@ -608,34 +618,12 @@ function StudentViva({ userId, studentName, studentClass }) {
     if (!ctx) return;
 
     ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-    const snapshotBase64 = canvas.toDataURL("image/jpeg", 0.65);
-
     photosCapturedRef.current += 1;
-    const shotNum = photosCapturedRef.current;
-    setCapturedPhotosCount(shotNum);
+    setCapturedPhotosCount(photosCapturedRef.current);
     setLastPhotoFlash(true);
     setTimeout(() => setLastPhotoFlash(false), 450);
+  }, []);
 
-    const targetId = attemptId || activeViva?.attempt_id || activeViva?.id;
-    const studentId = userId || getLoggedInStudentId();
-    if (targetId) {
-      try {
-        await api.post(`/api/student/viva/attempt/${targetId}/answer`, {
-          viva_id: activeViva?.id,
-          attempt_id: targetId,
-          student_id: studentId,
-          proctor_photo: snapshotBase64,
-          photo_number: shotNum,
-          total_photos: MAX_ADMIN_PHOTOS,
-          event_type: "proctor_snapshot",
-        });
-      } catch {
-        // non-blocking background snapshot upload
-      }
-    }
-  }, [attemptId, activeViva, userId]);
-
-  // Start camera + straight face & single-person monitoring + 5 snapshots during viva
   useEffect(() => {
     if (!activeViva || sessionDone || submitSuccess || terminatedByProctor) {
       stopCameraAndPhotos();
@@ -805,11 +793,30 @@ function StudentViva({ userId, studentName, studentClass }) {
 
     rec.onresult = (event) => {
       handleStudentInterruptOrSpeak();
-      let transcript = "";
+      let finalCombined = "";
+      let interimCombined = "";
       for (let i = 0; i < event.results.length; i++) {
-        transcript += `${event.results[i][0].transcript} `;
+        const piece = String(event.results[i][0]?.transcript || "").trim();
+        if (!piece) continue;
+        if (event.results[i].isFinal) {
+          finalCombined += `${piece} `;
+        } else {
+          interimCombined += `${piece} `;
+        }
       }
-      setAnswerText(transcript.trim());
+      const cleanFinal = finalCombined.trim();
+      const cleanInterim = interimCombined.trim();
+      const fullCurrent = [cleanFinal, cleanInterim].filter(Boolean).join(" ").trim();
+
+      setLiveTranscript(cleanInterim || fullCurrent);
+      if (cleanFinal) {
+        setRecognizedAnswer(cleanFinal);
+        setReviewedAnswer("");
+      }
+      if (fullCurrent) {
+        setAnswerText(fullCurrent);
+        setReviewedAnswer("");
+      }
       handleStudentSilenceResume();
     };
 
@@ -863,11 +870,15 @@ function StudentViva({ userId, studentName, studentClass }) {
     handleStudentSilenceResume,
   ]);
 
+  // Keep the latest listener callback so speech completion uses current session state.
+  startListeningRef.current = startListening;
+
   const speakText = useCallback(
     (text) => {
       stopListening();
-      if (!text || typeof window === "undefined" || !("speechSynthesis" in window)) {
-        startListening();
+      if (!text || typeof window === "undefined") return;
+      if (!("speechSynthesis" in window)) {
+        window.setTimeout(() => startListeningRef.current?.(), 250);
         return;
       }
 
@@ -883,32 +894,20 @@ function StudentViva({ userId, studentName, studentClass }) {
         };
         utter.onend = () => {
           setIsSpeaking(false);
-          if (!sessionDone && !submitSuccess && !terminatedByProctor && !isSubmitting) {
-            startListening();
-          }
+          // Start the microphone only after SmartBot finishes speaking.
+          window.setTimeout(() => startListeningRef.current?.(), 250);
         };
         utter.onerror = () => {
           setIsSpeaking(false);
-          if (!sessionDone && !submitSuccess && !terminatedByProctor && !isSubmitting) {
-            startListening();
-          }
+          window.setTimeout(() => startListeningRef.current?.(), 250);
         };
 
         window.speechSynthesis.speak(utter);
       } catch {
         setIsSpeaking(false);
-        startListening();
       }
     },
-    [
-      stopListening,
-      startListening,
-      sessionDone,
-      submitSuccess,
-      terminatedByProctor,
-      isSubmitting,
-      clearSilenceCounter,
-    ]
+    [stopListening, clearSilenceCounter, startListening]
   );
 
   useEffect(() => {
@@ -1001,23 +1000,34 @@ function StudentViva({ userId, studentName, studentClass }) {
 
   const submitAllToBackend = useCallback(
     async (vivaObj, currentAttemptId, finalQaList) => {
+      if (isSubmitting) return;
       setIsSubmitting(true);
       setVivaError("");
       clearSilenceCounter();
+      stopListening();
+
       try {
-        const targetAttemptId =
-          currentAttemptId || vivaObj?.attempt_id || vivaObj?.id;
+        const targetAttemptId = currentAttemptId;
+        if (!targetAttemptId) {
+          throw new Error("Valid attempt ID is missing. Please restart the viva.");
+        }
         const studentId = userId || getLoggedInStudentId();
+
+        const normalizedQa = finalQaList.map((item, idx) => ({
+          question_number: item.questionNumber ?? idx + 1,
+          topic_name: item.topic || item.topic_name || vivaObj?.subject || "General",
+          question: item.question,
+          answer: String(item.answer || "").trim() || "No spoken answer provided.",
+        }));
 
         const payload = {
           viva_id: vivaObj?.id,
           attempt_id: targetAttemptId,
           student_id: studentId,
           subject: vivaObj?.subject,
-          photos_captured: photosCapturedRef.current,
-          questions: finalQaList.map((item) => item.question),
-          answers: finalQaList.map((item) => item.answer),
-          qa: finalQaList,
+          questions: normalizedQa.map((item) => item.question),
+          answers: normalizedQa.map((item) => item.answer),
+          qa: normalizedQa,
         };
 
         const res = await api.post(
@@ -1029,6 +1039,16 @@ function StudentViva({ userId, studentName, studentClass }) {
           throw new Error(res.data?.message || "Submit rejected by server");
         }
 
+        const reportPayload =
+          res?.data?.report ||
+          res?.data?.result ||
+          res?.data?.evaluation ||
+          res?.data || {
+            status: "Submitted",
+            answers: normalizedQa,
+          };
+
+        setFinalReport(reportPayload);
         setCompletedVivaIds((prev) =>
           prev.includes(String(vivaObj?.id)) ? prev : [...prev, String(vivaObj?.id)]
         );
@@ -1043,6 +1063,7 @@ function StudentViva({ userId, studentName, studentClass }) {
         setSubmitSuccess(true);
         setSessionDone(true);
         setCurrentQuestion("");
+        stopCameraAndPhotos();
         await exitFullScreenSafe();
       } catch (err) {
         setVivaError(extractApiError(err, "Failed to submit viva answers."));
@@ -1050,83 +1071,147 @@ function StudentViva({ userId, studentName, studentClass }) {
         setIsSubmitting(false);
       }
     },
-    [userId, clearSilenceCounter, exitFullScreenSafe]
+    [
+      isSubmitting,
+      clearSilenceCounter,
+      stopListening,
+      userId,
+      stopCameraAndPhotos,
+      exitFullScreenSafe,
+    ]
   );
 
   const proceedQuestionOrSubmit = useCallback(
-    async ({ spokenAnswer }) => {
-      if (!activeViva || isGenerating || isSubmitting || sessionDone) return;
+    async ({ spokenAnswer, forceSubmitAll = false }) => {
+      if (
+        !activeViva ||
+        isGenerating ||
+        isSubmitting ||
+        sessionDone ||
+        advancingRef.current
+      ) {
+        return;
+      }
 
+      advancingRef.current = true;
       stopListening();
-      const hasAnswer = Boolean(String(spokenAnswer || "").trim());
-      const recordedAns = hasAnswer
-        ? String(spokenAnswer).trim()
-        : "Not giving answer (no voice detected)";
-
-      setAnswerText("");
       setVivaError("");
-      setIsGenerating(true);
 
-      try {
-        const isLastQuestion = questionNumber >= activeViva.total_questions;
-        const updatedQa = [
-          ...qaPairs,
-          {
-            question_number: questionNumber,
-            topic: currentTopic,
-            question: currentQuestion,
-            answer: recordedAns,
-          },
-        ];
-        setQaPairs(updatedQa);
+      const cleanAns = String(spokenAnswer ?? answerRef.current ?? "").trim();
+      const existingIdx = qaPairs.findIndex(
+        (p) => Number(p.questionNumber) === Number(questionNumber)
+      );
+      const previousAnswer = existingIdx >= 0 ? String(qaPairs[existingIdx].answer || "").trim() : "";
+      const recordedAnswer =
+        cleanAns ||
+        (previousAnswer && !previousAnswer.toLowerCase().includes("no spoken answer")
+          ? previousAnswer
+          : forceSubmitAll
+          ? ""
+          : "No spoken answer recorded during turn.");
 
-        const reply = hasAnswer
-          ? await generateReplyFromModel({
+      const entry = {
+        questionNumber,
+        topic: currentTopic,
+        question: currentQuestion,
+        answer: recordedAnswer,
+      };
+
+      const updatedQa =
+        existingIdx >= 0
+          ? qaPairs.map((p, idx) => (idx === existingIdx ? entry : p))
+          : [...qaPairs, entry];
+
+      setQaPairs(updatedQa);
+      setRecognizedAnswer(cleanAns);
+      setLiveTranscript("");
+      setAnswerText("");
+
+      const reachedTargetCount =
+        forceSubmitAll || questionNumber >= activeViva.total_questions;
+
+      if (reachedTargetCount) {
+        if (cleanAns) {
+          try {
+            await generateReplyFromModel({
               viva: activeViva,
               topic: currentTopic,
               question: currentQuestion,
-              studentAnswer: recordedAns,
-              isLastQuestion,
-            })
-          : "";
-
-        if (isLastQuestion) {
-          setCurrentQuestion("");
-          setIsGenerating(false);
-          if (reply) {
-            speakText(reply);
+              studentAnswer: cleanAns,
+              isLastQuestion: true,
+            });
+          } catch {
+            // ignore reply error before submit
           }
-          await submitAllToBackend(activeViva, attemptId, updatedQa);
-          return;
         }
+        setShowSubmitConfirm(true);
+        advancingRef.current = false;
+        return;
+      }
 
-        const nextQNum = questionNumber + 1;
-        const nextTopic = pickRandomTopic(
-          activeViva.topics,
-          usedTopics,
-          activeViva.subject
-        );
-        const nextUsedTopics = [...usedTopics, nextTopic];
+      const nextQNum = questionNumber + 1;
+      const nextTopic = pickRandomTopic(
+        activeViva.topics,
+        usedTopics,
+        activeViva.subject
+      );
 
-        const nextQuestionText = await generateQuestionFromModel({
+      const alreadyGeneratedNext = updatedQa.find(
+        (item) => Number(item.questionNumber) === nextQNum
+      );
+
+      setQuestionNumber(nextQNum);
+      if (alreadyGeneratedNext) {
+        setCurrentTopic(alreadyGeneratedNext.topic || activeViva.subject);
+        setCurrentQuestion(alreadyGeneratedNext.question || "");
+        setAnswerText("");
+        setRecognizedAnswer("");
+        setLiveTranscript("");
+        advancingRef.current = false;
+        speakText(alreadyGeneratedNext.question || "");
+        return;
+      }
+
+      setCurrentTopic(nextTopic);
+      setUsedTopics((prev) => [...prev, nextTopic]);
+      setIsGenerating(true);
+
+      let nextQuestion = "";
+      try {
+        nextQuestion = await generateQuestionFromModel({
           viva: activeViva,
           topic: nextTopic,
           questionNumber: nextQNum,
           askedQuestions,
         });
-
-        setQuestionNumber(nextQNum);
-        setCurrentTopic(nextTopic);
-        setUsedTopics(nextUsedTopics);
-        setCurrentQuestion(nextQuestionText);
-        setAskedQuestions((prev) => [...prev, nextQuestionText]);
-        setIsGenerating(false);
-
-        const spokenPayload = reply ? `${reply} ${nextQuestionText}` : nextQuestionText;
-        speakText(spokenPayload);
       } catch (err) {
-        setIsGenerating(false);
         setVivaError(extractApiError(err, "Unable to generate next question."));
+      } finally {
+        setIsGenerating(false);
+        advancingRef.current = false;
+      }
+
+      if (nextQuestion) {
+        setCurrentQuestion(nextQuestion);
+        setAskedQuestions((prev) => [...prev, nextQuestion]);
+
+        let spokenReply = "";
+        if (cleanAns) {
+          try {
+            spokenReply = await generateReplyFromModel({
+              viva: activeViva,
+              topic: currentTopic,
+              question: currentQuestion,
+              studentAnswer: cleanAns,
+              isLastQuestion: false,
+            });
+          } catch {
+            spokenReply = "";
+          }
+        }
+
+        speakText([spokenReply, nextQuestion].filter(Boolean).join(" "));
+      } else {
         startListening();
       }
     },
@@ -1136,123 +1221,197 @@ function StudentViva({ userId, studentName, studentClass }) {
       isSubmitting,
       sessionDone,
       stopListening,
-      questionNumber,
       qaPairs,
+      questionNumber,
       currentTopic,
       currentQuestion,
-      usedTopics,
-      askedQuestions,
       submitAllToBackend,
       attemptId,
+      usedTopics,
+      askedQuestions,
       speakText,
       startListening,
     ]
   );
 
-  // "Done Answer" button handler: finishes current answer & moves to next question or submits
-  const handleDoneAnswer = useCallback(() => {
-    if (
-      !activeViva ||
-      isGenerating ||
-      isSubmitting ||
-      sessionDone ||
-      terminatedByProctor
-    ) {
-      return;
-    }
-    proceedQuestionOrSubmit({ spokenAnswer: answerRef.current });
-  }, [
-    activeViva,
-    isGenerating,
-    isSubmitting,
-    sessionDone,
-    terminatedByProctor,
-    proceedQuestionOrSubmit,
-  ]);
-
-  // "Submit Viva" button handler: submits answers collected so far
-  const handleSubmitVivaNow = useCallback(async () => {
-    if (!activeViva || isSubmitting || submitSuccess) return;
-    stopListening();
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-
-    const trimmedCurrentAns = String(answerRef.current || "").trim();
-    const finalQa =
-      currentQuestion && trimmedCurrentAns && !sessionDone
-        ? [
-            ...qaPairs,
-            {
-              question_number: questionNumber,
-              topic: currentTopic,
-              question: currentQuestion,
-              answer: trimmedCurrentAns,
-            },
-          ]
-        : qaPairs;
-
-    setAnswerText("");
-    await submitAllToBackend(activeViva, attemptId, finalQa);
-  }, [
-    activeViva,
-    isSubmitting,
-    submitSuccess,
-    stopListening,
-    currentQuestion,
-    sessionDone,
-    qaPairs,
-    questionNumber,
-    currentTopic,
-    attemptId,
-    submitAllToBackend,
-  ]);
-
   useEffect(() => {
     autoAdvanceHandlerRef.current = () => {
-      proceedQuestionOrSubmit({ spokenAnswer: answerRef.current });
+      // Question changes only when the student presses Done Answer.
     };
   }, [proceedQuestionOrSubmit]);
 
   useEffect(() => {
-    timeUpHandlerRef.current = async () => {
-      if (!activeViva || sessionDone || submitSuccess || isSubmitting) return;
-      stopListening();
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+    timeUpHandlerRef.current = () => {
+      if (activeViva && !sessionDone && !submitSuccess && !terminatedByProctor) {
+        proceedQuestionOrSubmit({
+          spokenAnswer: answerRef.current,
+          forceSubmitAll: true,
+        });
       }
-
-      const finalQa =
-        currentQuestion && answerRef.current.trim()
-          ? [
-              ...qaPairs,
-              {
-                question_number: questionNumber,
-                topic: currentTopic,
-                question: currentQuestion,
-                answer: answerRef.current.trim(),
-              },
-            ]
-          : qaPairs;
-
-      setAnswerText("");
-      await submitAllToBackend(activeViva, attemptId, finalQa);
     };
   }, [
     activeViva,
     sessionDone,
     submitSuccess,
-    isSubmitting,
-    stopListening,
-    currentQuestion,
-    qaPairs,
-    questionNumber,
-    currentTopic,
-    attemptId,
-    submitAllToBackend,
+    terminatedByProctor,
+    proceedQuestionOrSubmit,
   ]);
 
-  // 5-minute countdown timer
+ const startVivaSession = useCallback(
+  async (vivaItem) => {
+    if (!vivaItem) return;
+
+    if (
+      vivaItem.alreadyAttempted ||
+      completedVivaIds.includes(String(vivaItem.id))
+    ) {
+      setErrorMsg("You have already completed this viva.");
+      return;
+    }
+
+    stopListening();
+    clearSilenceCounter();
+
+    advancingRef.current = false;
+    switchCountRef.current = 0;
+    lastSwitchTsRef.current = 0;
+    photosCapturedRef.current = 0;
+
+    setCapturedPhotosCount(0);
+    setFaceAlert("");
+    setProctorWarning("");
+    setTerminatedByProctor(false);
+    setVivaError("");
+    setFinalReport(null);
+    setQaPairs([]);
+    setAskedQuestions([]);
+    setAnswerText("");
+    setRecognizedAnswer("");
+    setReviewedAnswer("");
+    setLiveTranscript("");
+    setSessionDone(false);
+    setSubmitSuccess(false);
+    setShowSubmitConfirm(false);
+    setRemainingSeconds(VIVA_DURATION_SECONDS);
+
+    await requestAutoFullScreen();
+
+    let currentAttemptId = null;
+    const studentId = userId || getLoggedInStudentId();
+
+    // Create attempt in backend
+    try {
+      const res = await api.post(
+        `/api/student/viva/${vivaItem.id}/start`,
+        {
+          student_id: studentId,
+        }
+      );
+
+      if (
+        res?.data?.already_attempted ||
+        res?.data?.alreadyAttempted
+      ) {
+        setErrorMsg("You have already attempted this viva.");
+
+        setCompletedVivaIds((prev) =>
+          prev.includes(String(vivaItem.id))
+            ? prev
+            : [...prev, String(vivaItem.id)]
+        );
+
+        await exitFullScreenSafe();
+        return;
+      }
+
+      currentAttemptId =
+        res?.data?.attempt_id ||
+        res?.data?.attemptId ||
+        res?.data?.id ||
+        null;
+
+      if (!currentAttemptId) {
+        throw new Error(
+          "Backend did not return a valid attempt ID."
+        );
+      }
+    } catch (err) {
+      const msg = extractApiError(err, "Unable to start Viva.");
+
+      setErrorMsg(msg);
+      await exitFullScreenSafe();
+      return;
+    }
+
+    // Initialize Viva
+    const firstTopic = pickRandomTopic(
+      vivaItem.topics,
+      [],
+      vivaItem.subject
+    );
+
+    setActiveViva(vivaItem);
+    setAttemptId(currentAttemptId);
+    setQuestionNumber(1);
+    setCurrentTopic(firstTopic);
+    setUsedTopics([firstTopic]);
+    setIsGenerating(true);
+
+    // Generate first question
+    let firstQuestion = "";
+
+    try {
+      firstQuestion = await generateQuestionFromModel({
+        viva: vivaItem,
+        topic: firstTopic,
+        questionNumber: 1,
+        askedQuestions: [],
+      });
+    } catch (err) {
+      setVivaError(
+        extractApiError(
+          err,
+          "Unable to generate the first question."
+        )
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+
+    setCurrentQuestion(firstQuestion);
+    setAskedQuestions(firstQuestion ? [firstQuestion] : []);
+
+    if (firstQuestion) {
+      speakText(firstQuestion);
+    } else {
+      startListening();
+    }
+  },
+  [
+    completedVivaIds,
+    stopListening,
+    clearSilenceCounter,
+    requestAutoFullScreen,
+    userId,
+    exitFullScreenSafe,
+    speakText,
+    startListening,
+  ]
+);
+
+const handleSelectVivaCard = useCallback((vivaItem) => {
+  setErrorMsg("");
+  setStagedViva(vivaItem);
+  setHasClickedStartOnce(false);
+}, []);
+
+
+  const handleSingleStartClick = useCallback(async () => {
+    if (!stagedViva || hasClickedStartOnce) return;
+    setHasClickedStartOnce(true);
+    await startVivaSession(stagedViva);
+  }, [stagedViva, hasClickedStartOnce, startVivaSession]);
+
   useEffect(() => {
     if (!activeViva || sessionDone || submitSuccess || terminatedByProctor) {
       return;
@@ -1274,201 +1433,309 @@ function StudentViva({ userId, studentName, studentClass }) {
     return () => clearInterval(interval);
   }, [activeViva, sessionDone, submitSuccess, terminatedByProctor]);
 
-  // AI Proctoring: warn on 1st tab/window switch, terminate on 2nd switch
+  const triggerProctorViolation = useCallback(
+    async (reasonLabel) => {
+      if (!activeViva || sessionDone || submitSuccess || terminatedByProctor) {
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastSwitchTsRef.current < 900) return;
+      lastSwitchTsRef.current = now;
+
+      const nextCount = switchCountRef.current + 1;
+      switchCountRef.current = nextCount;
+
+      if (nextCount === 1) {
+        const warnText = `Warning 1/2: ${reasonLabel} detected during viva. One more tab/screen switch will end your viva automatically.`;
+        setProctorWarning(warnText);
+        speakText(warnText);
+        return;
+      }
+
+      stopListening();
+      clearSilenceCounter();
+      stopCameraAndPhotos();
+      setTerminatedByProctor(true);
+      setSessionDone(true);
+      setProctorWarning("");
+      await exitFullScreenSafe();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    },
+    [
+      activeViva,
+      sessionDone,
+      submitSuccess,
+      terminatedByProctor,
+      speakText,
+      stopListening,
+      clearSilenceCounter,
+      stopCameraAndPhotos,
+      exitFullScreenSafe,
+    ]
+  );
+
   useEffect(() => {
     if (!activeViva || sessionDone || submitSuccess || terminatedByProctor) {
       return;
     }
 
-    const handleViolation = () => {
-      const now = Date.now();
-      if (now - lastSwitchTsRef.current < 800) return;
-      lastSwitchTsRef.current = now;
-
-      switchCountRef.current += 1;
-      if (switchCountRef.current === 1) {
-        setProctorWarning(
-          "Warning: Tab or screen switch detected. Switching again will terminate the viva."
-        );
-      } else {
-        stopListening();
-        clearSilenceCounter();
-        if (typeof window !== "undefined" && "speechSynthesis" in window) {
-          window.speechSynthesis.cancel();
-        }
-        setTerminatedByProctor(true);
-        setSessionDone(true);
-        setCurrentQuestion("");
-        exitFullScreenSafe();
-      }
-    };
-
     const onVisibilityChange = () => {
       if (document.hidden) {
-        handleViolation();
+        triggerProctorViolation("Tab switch or minimizing window");
       }
     };
 
     const onWindowBlur = () => {
-      handleViolation();
+      setTimeout(() => {
+        if (
+          document.hidden ||
+          (typeof document.hasFocus === "function" && !document.hasFocus())
+        ) {
+          triggerProctorViolation("Leaving the viva window");
+        }
+      }, 150);
+    };
+
+    const onKeyDown = (e) => {
+      if (
+        e.key === "F12" ||
+        (e.altKey && e.key === "Tab") ||
+        ((e.ctrlKey || e.metaKey) &&
+          e.shiftKey &&
+          ["i", "I", "j", "J", "c", "C"].includes(e.key))
+      ) {
+        e.preventDefault();
+        triggerProctorViolation("Restricted shortcut key");
+      }
     };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("keydown", onKeyDown);
 
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, [
     activeViva,
     sessionDone,
     submitSuccess,
     terminatedByProctor,
-    stopListening,
-    clearSilenceCounter,
-    exitFullScreenSafe,
+    triggerProctorViolation,
   ]);
 
-  // Stage a viva so the user sees the single "Start Viva" button once
-  const handleSelectVivaForStart = (viva) => {
-    if (viva?.alreadyAttempted || completedVivaIds.includes(String(viva?.id))) {
-      setErrorMsg("You have already attempted this viva.");
-      return;
-    }
-    setErrorMsg("");
-    setHasClickedStartOnce(false);
-    setStagedViva(viva);
-  };
-
-  // Launches the viva and triggers automatic full screen on click
-  const startVivaSession = async (viva) => {
-    if (!viva) return;
-    if (viva.alreadyAttempted || completedVivaIds.includes(String(viva.id))) {
-      setErrorMsg("You have already attempted this viva.");
-      return;
-    }
-
-    setHasClickedStartOnce(true);
-    await requestAutoFullScreen();
-
+  const handleBackToList = useCallback(async () => {
     stopListening();
     clearSilenceCounter();
-    setErrorMsg("");
-    setVivaError("");
-    setProctorWarning("");
-    setTerminatedByProctor(false);
-    setFaceAlert("");
-    setCapturedPhotosCount(0);
-    photosCapturedRef.current = 0;
-    switchCountRef.current = 0;
-    lastSwitchTsRef.current = 0;
-
-    setActiveViva(viva);
-    setAttemptId(viva.attempt_id || viva.id);
-    setQuestionNumber(1);
-    setQaPairs([]);
-    setAskedQuestions([]);
-    setAnswerText("");
-    setSessionDone(false);
-    setSubmitSuccess(false);
-    setRemainingSeconds(VIVA_DURATION_SECONDS);
-    setIsGenerating(true);
-
-    try {
-      const studentId = userId || getLoggedInStudentId();
-      let resolvedAttemptId = viva.attempt_id || viva.id;
-
-      try {
-        const startRes = await api.post(`/api/student/viva/${viva.id}/start`, {
-          student_id: studentId,
-        });
-        resolvedAttemptId =
-          startRes.data?.attempt_id ??
-          startRes.data?.attemptId ??
-          startRes.data?.data?.attempt_id ??
-          resolvedAttemptId;
-      } catch {
-        // fallback to viva.attempt_id or viva.id
-      }
-
-      setAttemptId(resolvedAttemptId);
-
-      const firstTopic = pickRandomTopic(viva.topics, [], viva.subject);
-      setCurrentTopic(firstTopic);
-      setUsedTopics([firstTopic]);
-
-      const firstQuestion = await generateQuestionFromModel({
-        viva,
-        topic: firstTopic,
-        questionNumber: 1,
-        askedQuestions: [],
-      });
-
-      setCurrentQuestion(firstQuestion);
-      setAskedQuestions([firstQuestion]);
-      setIsGenerating(false);
-      speakText(firstQuestion);
-    } catch (err) {
-      setIsGenerating(false);
-      setVivaError(extractApiError(err, "Failed to start viva session."));
-    }
-  };
-
-  const handleExitToLobby = async () => {
-    stopListening();
     stopCameraAndPhotos();
-    clearSilenceCounter();
+    await exitFullScreenSafe();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
-    await exitFullScreenSafe();
     setActiveViva(null);
+    setAttemptId(null);
     setStagedViva(null);
     setHasClickedStartOnce(false);
-    setAttemptId(null);
     setCurrentQuestion("");
-    setAnswerText("");
+    setAskedQuestions([]);
     setQaPairs([]);
+    setAnswerText("");
+    setRecognizedAnswer("");
+    setReviewedAnswer("");
+    setLiveTranscript("");
+    setFinalReport(null);
     setSessionDone(false);
     setSubmitSuccess(false);
+    setShowSubmitConfirm(false);
     setTerminatedByProctor(false);
     setProctorWarning("");
-    setRemainingSeconds(VIVA_DURATION_SECONDS);
+    setFaceAlert("");
+    setVivaError("");
     fetchVivas();
-  };
+  }, [
+    stopListening,
+    clearSilenceCounter,
+    stopCameraAndPhotos,
+    exitFullScreenSafe,
+    fetchVivas,
+  ]);
 
-  // --------------------------------------------------
-  // FULL-SCREEN ACTIVE VIVA VIEW (ONLY 2 BOXES + CENTER 6->0)
-  // --------------------------------------------------
+  const handleQuestionCircleClick = useCallback(
+    (number) => {
+      if (!activeViva || isGenerating || isSubmitting || advancingRef.current) return;
+      const item = qaPairs.find((entry) => Number(entry.questionNumber) === Number(number));
+      if (!item) return; // Future questions are not available until generated.
+
+      stopListening();
+      clearSilenceCounter();
+      setShowSubmitConfirm(false);
+      setQuestionNumber(Number(number));
+      setCurrentTopic(item.topic || activeViva.subject);
+      setCurrentQuestion(item.question || "");
+      setAnswerText("");
+      setRecognizedAnswer("");
+      setReviewedAnswer(String(item.answer || "").trim());
+      setLiveTranscript("");
+      speakText(item.question || "");
+    },
+    [activeViva, qaPairs, isGenerating, isSubmitting, stopListening, clearSilenceCounter, speakText]
+  );
+
+  const handleConfirmSubmit = useCallback(() => {
+    if (!activeViva || !attemptId || isSubmitting) return;
+    submitAllToBackend(activeViva, attemptId, qaPairs);
+  }, [activeViva, attemptId, isSubmitting, submitAllToBackend, qaPairs]);
+
+  const displayName = studentName || "Student";
+  const displayClass = studentClass ? `Class ${studentClass}` : "";
+
+  if (terminatedByProctor) {
+    return (
+      <div style={vivaStyles.summaryCard}>
+        <style>{vivaKeyframesCss}</style>
+        <h3 style={{ marginTop: 0, color: "#991b1b" }}>
+          Viva Terminated by AI Proctoring
+        </h3>
+        <p style={vivaStyles.mutedText}>
+          Tab or window switching was detected a second time. Your session has ended.
+        </p>
+        <button
+          type="button"
+          onClick={handleBackToList}
+          style={{ ...vivaStyles.primaryBtn, marginTop: "16px" }}
+        >
+          Back to Viva List
+        </button>
+      </div>
+    );
+  }
+
+  if (activeViva && (sessionDone || submitSuccess)) {
+    return (
+      <div style={vivaStyles.summaryCard}>
+        <style>{vivaKeyframesCss}</style>
+        <h3 style={{ marginTop: 0, color: "#0f172a" }}>
+          {isSubmitting
+            ? "Submitting Viva..."
+            : submitSuccess
+            ? "Viva Submitted Successfully"
+            : "Viva Completed"}
+        </h3>
+        {vivaError && <div style={vivaStyles.errorBanner}>{vivaError}</div>}
+        {finalReport && (
+          <div
+            style={{
+              textAlign: "left",
+              background: "#f8fafc",
+              border: "1px solid #e2e8f0",
+              borderRadius: "10px",
+              padding: "14px",
+              marginTop: "12px",
+              fontSize: "14px",
+              color: "#0f172a",
+            }}
+          >
+            {(finalReport.score !== undefined ||
+              finalReport.total_score !== undefined) && (
+              <div>
+                <strong>Score:</strong>{" "}
+                {finalReport.score ?? finalReport.total_score}
+                {finalReport.max_score ? ` / ${finalReport.max_score}` : ""}
+              </div>
+            )}
+            {finalReport.percentage !== undefined && (
+              <div>
+                <strong>Percentage:</strong> {finalReport.percentage}%
+              </div>
+            )}
+            {(finalReport.feedback || finalReport.summary) && (
+              <div style={{ marginTop: "6px" }}>
+                <strong>Feedback:</strong>{" "}
+                {finalReport.feedback || finalReport.summary}
+              </div>
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={handleBackToList}
+          style={{ ...vivaStyles.primaryBtn, marginTop: "16px" }}
+        >
+          Back to Viva List
+        </button>
+      </div>
+    );
+  }
+
   if (isFullscreenSessionActive) {
+    const displayedSpeechText =
+      liveTranscript || recognizedAnswer || answerText || "";
+
     return (
       <div style={vivaStyles.fullscreenShell}>
         <style>{vivaKeyframesCss}</style>
 
-        {/* Top compact bar inside full screen */}
         <div style={vivaStyles.fullscreenTopBar}>
-          <span style={vivaStyles.fullscreenMeta}>
-            {activeViva.subject} • Q{questionNumber}/{activeViva.total_questions} •{" "}
+          <div style={vivaStyles.fullscreenMeta}>
+            {displayName}
+            {displayClass ? ` • ${displayClass}` : ""} • {activeViva.title} • Q{" "}
+            {questionNumber}/{activeViva.total_questions} • ⏱{" "}
             {formatClock(remainingSeconds)}
-          </span>
+          </div>
 
           <div style={vivaStyles.fullscreenActions}>
             <button
               type="button"
-              onClick={handleDoneAnswer}
-              disabled={isGenerating || isSubmitting}
-              style={vivaStyles.doneAnswerBtn}
+              onClick={() => {
+                setAnswerText("");
+                setRecognizedAnswer("");
+                setReviewedAnswer("");
+                setLiveTranscript("");
+                startListening();
+              }}
+              disabled={isSpeaking || isGenerating || isSubmitting || isListening}
+              style={{
+                ...vivaStyles.speakAnswerBtn,
+                ...(isSpeaking || isGenerating || isSubmitting || isListening
+                  ? vivaStyles.disabledBtn
+                  : {}),
+              }}
             >
-              Done Answer
+              {isListening ? "Listening..." : "Speak Answer"}
             </button>
+
             <button
               type="button"
-              onClick={handleSubmitVivaNow}
-              disabled={isSubmitting}
-              style={vivaStyles.submitVivaBtn}
+              onClick={() =>
+                proceedQuestionOrSubmit({
+                  spokenAnswer: answerRef.current,
+                  forceSubmitAll: false,
+                })
+              }
+              disabled={isGenerating || isSubmitting || isSpeaking}
+              style={{
+                ...vivaStyles.doneAnswerBtn,
+                ...(isGenerating || isSubmitting || isSpeaking
+                  ? vivaStyles.disabledBtn
+                  : {}),
+              }}
             >
-              {isSubmitting ? "Submitting..." : "Submit Viva"}
+              {questionNumber >= activeViva.total_questions
+                ? (isSubmitting ? "Submitting..." : "Submit Viva")
+                : "Done Answer"}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleBackToList}
+              style={vivaStyles.secondaryBtn}
+            >
+              Exit
             </button>
           </div>
         </div>
@@ -1476,26 +1743,130 @@ function StudentViva({ userId, studentName, studentClass }) {
         {proctorWarning && (
           <div style={vivaStyles.warningBanner}>{proctorWarning}</div>
         )}
+        {faceAlert && <div style={vivaStyles.warningBanner}>{faceAlert}</div>}
         {vivaError && <div style={vivaStyles.errorBanner}>{vivaError}</div>}
 
-        {/* Single current question */}
         <div style={vivaStyles.singleQuestionStrip}>
-          {isGenerating ? (
-            <span style={vivaStyles.questionText}>Preparing question...</span>
-          ) : (
-            <span style={vivaStyles.questionText}>{currentQuestion}</span>
+          <div style={vivaStyles.questionText}>
+            {isGenerating && !currentQuestion
+              ? "SmartBot is thinking..."
+              : currentQuestion || "Waiting for SmartBot question..."}
+          </div>
+          {displayedSpeechText && (
+            <div
+              style={{
+                marginTop: "6px",
+                fontSize: "14px",
+                color: "#ffffff",
+                fontWeight: 600,
+                textShadow: "0 1px 3px rgba(0,0,0,0.65)",
+              }}
+            >
+              {liveTranscript && isListening
+                ? `Listening: ${liveTranscript}`
+                : reviewedAnswer && !answerText && !recognizedAnswer
+                ? `Previously saved answer: ${reviewedAnswer}`
+                : `Your answer: ${recognizedAnswer || answerText}`}
+            </div>
           )}
         </div>
 
-        {/* Center bare number countdown 6 -> 0 when nobody is speaking */}
-        {silenceNumber !== null && (
-          <div style={vivaStyles.centerSilenceNumber} aria-live="polite">
-            {silenceNumber}
+        {showSubmitConfirm && (
+          <div style={vivaStyles.confirmOverlay}>
+            <div style={vivaStyles.confirmCard}>
+              <h2 style={{ margin: "0 0 6px", color: "#0f172a" }}>Review your Viva answers</h2>
+              <p style={{ margin: "0 0 12px", color: "#475569", fontSize: "13px" }}>
+                Check each question and answer. Use the numbered circles to edit an answer before final submission.
+              </p>
+              <div style={vivaStyles.confirmList}>
+                {Array.from({ length: Number(activeViva.total_questions) || 5 }, (_, index) => {
+                  const number = index + 1;
+                  const item = qaPairs.find((entry) => Number(entry.questionNumber) === number);
+                  const answer = String(item?.answer || "").trim();
+                  const answered = answer && !answer.toLowerCase().includes("no spoken answer");
+                  return (
+                    <div key={number} style={vivaStyles.confirmItem}>
+                      <div style={{ fontWeight: 800, color: "#0f172a" }}>Q{number}. {item?.question || "Question not generated"}</div>
+                      <div style={{ marginTop: 5, color: answered ? "#166534" : "#b91c1c" }}>
+                        {answered ? `Answer: ${answer}` : "Not answered"}
+                      </div>
+                      <button type="button" style={vivaStyles.editAnswerBtn} onClick={() => handleQuestionCircleClick(number)}>
+                        Review / Edit
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={vivaStyles.confirmActions}>
+                <button type="button" style={vivaStyles.secondaryBtn} onClick={() => setShowSubmitConfirm(false)}>Continue Editing</button>
+                <button type="button" style={vivaStyles.confirmSubmitBtn} disabled={isSubmitting} onClick={handleConfirmSubmit}>
+                  {isSubmitting ? "Submitting..." : "Confirm & Submit Viva"}
+                </button>
+              </div>
+              {vivaError && <div style={vivaStyles.errorBanner}>{vivaError}</div>}
+            </div>
           </div>
         )}
 
-        {/* Strictly 2 Boxes: 1) SmartBot 3D, 2) Student Monitoring Camera */}
-        <div style={vivaStyles.twoBoxesGrid}>
+        {silenceNumber !== null && (
+          <div style={vivaStyles.centerSilenceNumber}>{silenceNumber}</div>
+        )}
+
+        <div style={vivaStyles.sessionMainLayout}>
+          <aside style={vivaStyles.questionProgressRail} aria-label="Question progress">
+            <div style={vivaStyles.progressLegend}>Q</div>
+            {Array.from(
+              { length: Number(activeViva.total_questions) || 5 },
+              (_, index) => {
+                const number = index + 1;
+                const saved = qaPairs.find(
+                  (item) => Number(item.questionNumber) === number
+                );
+                const answer = String(saved?.answer || "").trim();
+                const hasAnswer =
+                  Boolean(answer) &&
+                  !answer.toLowerCase().includes("no spoken answer");
+
+                const isPast = number < questionNumber;
+                const isCurrent = number === questionNumber;
+                const circleStyle = hasAnswer
+                  ? vivaStyles.questionCircleAnswered
+                  : saved || isPast
+                  ? vivaStyles.questionCircleSkipped
+                  : isCurrent
+                  ? vivaStyles.questionCircleCurrent
+                  : vivaStyles.questionCirclePending;
+
+                return (
+                  <button
+                    key={number}
+                    type="button"
+                    onClick={() => handleQuestionCircleClick(number)}
+                    disabled={!saved || isGenerating || isSubmitting}
+                    title={
+                      hasAnswer
+                        ? `Question ${number}: answered — click to review or re-answer`
+                        : saved || isPast
+                        ? `Question ${number}: skipped — click to answer again`
+                        : isCurrent
+                        ? `Question ${number}: current`
+                        : `Question ${number}: pending`
+                    }
+                    style={{
+                      ...vivaStyles.questionCircle,
+                      ...circleStyle,
+                      ...(saved ? vivaStyles.questionCircleClickable : {}),
+                      ...(!saved ? vivaStyles.questionCircleDisabled : {}),
+                    }}
+                  >
+                    {number}
+                  </button>
+                );
+              }
+            )}
+          </aside>
+
+          <div style={vivaStyles.twoBoxesGrid}>
           <VivaBot3DPanel
             isSpeaking={isSpeaking}
             isListening={isListening}
@@ -1511,9 +1882,9 @@ function StudentViva({ userId, studentName, studentClass }) {
             }}
           >
             <div style={vivaStyles.boxHeaderRow}>
-              <span style={vivaStyles.camBadge}>● LIVE CAM</span>
+              <span style={vivaStyles.camBadge}>● Student Camera</span>
               <span style={vivaStyles.photoCountText}>
-                📸 {capturedPhotosCount}/{MAX_ADMIN_PHOTOS}
+                Photos {capturedPhotosCount}/{MAX_ADMIN_PHOTOS}
               </span>
             </div>
 
@@ -1526,100 +1897,59 @@ function StudentViva({ userId, studentName, studentClass }) {
                 style={vivaStyles.videoElement}
               />
               {!cameraReady && (
-                <div style={vivaStyles.videoPlaceholder}>{faceStatusMsg}</div>
+                <div style={vivaStyles.videoPlaceholder}>
+                  Starting camera...
+                </div>
               )}
             </div>
 
-            <div style={vivaStyles.camFooterText}>
-              {faceAlert || faceStatusMsg}
-            </div>
+            <div style={vivaStyles.camFooterText}>{faceStatusMsg}</div>
+          </div>
           </div>
         </div>
       </div>
     );
   }
 
-  // --------------------------------------------------
-  // COMPLETED / TERMINATED SUMMARY VIEW
-  // --------------------------------------------------
-  if (activeViva && (sessionDone || submitSuccess || terminatedByProctor)) {
-    return (
-      <div style={vivaStyles.lobbyContainer}>
-        <style>{vivaKeyframesCss}</style>
-        <div style={vivaStyles.summaryCard}>
-          <h2>
-            {terminatedByProctor
-              ? "Viva Terminated by AI Proctoring"
-              : "Viva Completed"}
-          </h2>
-          <p style={vivaStyles.mutedText}>
-            {terminatedByProctor
-              ? "Multiple tab or window switches were detected."
-              : submitSuccess
-              ? "Your viva responses have been submitted."
-              : "Session ended."}
-          </p>
-          <button
-            type="button"
-            onClick={handleExitToLobby}
-            style={vivaStyles.primaryBtn}
-          >
-            Back to Viva List
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // --------------------------------------------------
-  // LOBBY + SINGLE "START VIVA" BUTTON BEFORE FULL SCREEN
-  // --------------------------------------------------
   return (
     <div style={vivaStyles.lobbyContainer}>
       <style>{vivaKeyframesCss}</style>
 
       <div style={vivaStyles.lobbyHeader}>
         <div>
-          <h2 style={vivaStyles.lobbyTitle}>Student Viva</h2>
+          <h2 style={vivaStyles.lobbyTitle}>AI Voice Viva</h2>
           <p style={vivaStyles.mutedText}>
-            {studentName ? `${studentName}` : "Candidate"}
-            {studentClass ? ` (${studentClass})` : ""}
+            {displayName}
+            {displayClass ? ` • ${displayClass}` : ""}
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={fetchVivas}
-          style={vivaStyles.secondaryBtn}
-        >
-          ↻ Refresh
-        </button>
       </div>
 
       {errorMsg && <div style={vivaStyles.errorBanner}>{errorMsg}</div>}
 
-      {/* One-time Start Viva trigger once a viva is chosen */}
-      {stagedViva && !hasClickedStartOnce && (
+      {stagedViva && !stagedViva.alreadyAttempted && (
         <div style={vivaStyles.startGateCard}>
           <div>
-            <div style={vivaStyles.stagedTitle}>
-              {stagedViva.title} ({stagedViva.subject})
-            </div>
+            <div style={vivaStyles.stagedTitle}>{stagedViva.title}</div>
             <div style={vivaStyles.mutedText}>
-              Clicking Start Viva enters full screen automatically.
+              {stagedViva.subject} • {stagedViva.total_questions} Questions •{" "}
+              {stagedViva.difficulty}
             </div>
           </div>
           <button
             type="button"
-            onClick={() => startVivaSession(stagedViva)}
-            style={vivaStyles.startVivaBtn}
+            disabled={hasClickedStartOnce}
+            onClick={handleSingleStartClick}
+            style={{
+              ...vivaStyles.startVivaBtn,
+              ...(hasClickedStartOnce ? vivaStyles.disabledBtn : {}),
+            }}
           >
-            Start Viva
+            {hasClickedStartOnce ? "Starting..." : "Start Viva"}
           </button>
         </div>
       )}
 
-      {/* Subject filter */}
       <div style={vivaStyles.filterRow}>
         {subjects.map((subj) => (
           <button
@@ -1637,36 +1967,44 @@ function StudentViva({ userId, studentName, studentClass }) {
       </div>
 
       {loading ? (
-        <p style={vivaStyles.mutedText}>Loading vivas...</p>
+        <p style={vivaStyles.mutedText}>Loading available vivas...</p>
       ) : filteredVivas.length === 0 ? (
         <p style={vivaStyles.mutedText}>No vivas available right now.</p>
       ) : (
         <div style={vivaStyles.vivaGrid}>
-          {filteredVivas.map((viva) => {
+          {filteredVivas.map((v) => {
             const isDone =
-              viva.alreadyAttempted || completedVivaIds.includes(String(viva.id));
+              v.alreadyAttempted || completedVivaIds.includes(String(v.id));
+            const isSelected = stagedViva && String(stagedViva.id) === String(v.id);
             return (
-              <div key={viva.id} style={vivaStyles.vivaCard}>
-                <div style={vivaStyles.cardTop}>
-                  <span style={vivaStyles.subjectTag}>{viva.subject}</span>
-                  <span style={vivaStyles.qCountTag}>
-                    {viva.total_questions} Questions
-                  </span>
+              <div key={v.id} style={vivaStyles.vivaCard}>
+                <div>
+                  <div style={vivaStyles.cardTop}>
+                    <span style={vivaStyles.subjectTag}>{v.subject}</span>
+                    <span style={vivaStyles.qCountTag}>
+                      {v.total_questions} Qs
+                    </span>
+                  </div>
+                  <h3 style={vivaStyles.cardTitle}>{v.title}</h3>
+                  {v.description && (
+                    <p style={vivaStyles.cardDesc}>{v.description}</p>
+                  )}
                 </div>
-                <h3 style={vivaStyles.cardTitle}>{viva.title}</h3>
-                {viva.description && (
-                  <p style={vivaStyles.cardDesc}>{viva.description}</p>
-                )}
+
                 <button
                   type="button"
                   disabled={isDone}
-                  onClick={() => handleSelectVivaForStart(viva)}
+                  onClick={() => handleSelectVivaCard(v)}
                   style={{
                     ...vivaStyles.primaryBtn,
                     ...(isDone ? vivaStyles.disabledBtn : {}),
                   }}
                 >
-                  {isDone ? "Attempted" : "Select Viva"}
+                  {isDone
+                    ? "Already Attempted"
+                    : isSelected
+                    ? "Selected"
+                    : "Select Viva"}
                 </button>
               </div>
             );
@@ -1751,6 +2089,16 @@ const vivaStyles = {
     display: "flex",
     alignItems: "center",
     gap: "10px",
+    flexWrap: "wrap",
+  },
+  speakAnswerBtn: {
+    background: "#7c3aed",
+    color: "#ffffff",
+    border: "none",
+    borderRadius: "8px",
+    padding: "9px 16px",
+    fontWeight: 700,
+    cursor: "pointer",
   },
   doneAnswerBtn: {
     background: "#0ea5e9",
@@ -1794,9 +2142,147 @@ const vivaStyles = {
     pointerEvents: "none",
     userSelect: "none",
   },
+  sessionMainLayout: {
+    display: "grid",
+    gridTemplateColumns: "58px minmax(0, 1fr)",
+    gap: "16px",
+    alignItems: "stretch",
+    width: "100%",
+    maxWidth: "1180px",
+    margin: "0 auto",
+    flex: 1,
+    minHeight: 0,
+  },
+  questionProgressRail: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "flex-start",
+    gap: "12px",
+    padding: "10px 4px",
+    overflowY: "auto",
+    maxHeight: "74vh",
+    borderRadius: "14px",
+    background: "rgba(15, 23, 42, 0.72)",
+    border: "1px solid rgba(148, 163, 184, 0.20)",
+  },
+  questionCircle: {
+    width: "38px",
+    height: "38px",
+    minWidth: "38px",
+    borderRadius: "50%",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: "14px",
+    fontWeight: 800,
+    border: "2px solid transparent",
+    boxShadow: "0 2px 10px rgba(0,0,0,0.25)",
+    padding: 0,
+    fontFamily: "inherit",
+  },
+  questionCircleAnswered: {
+    color: "#052e16",
+    background: "#4ade80",
+    borderColor: "#22c55e",
+  },
+  questionCircleSkipped: {
+    color: "#ffffff",
+    background: "#dc2626",
+    borderColor: "#f87171",
+  },
+  questionCircleCurrent: {
+    color: "#ffffff",
+    background: "#2563eb",
+    borderColor: "#93c5fd",
+    boxShadow: "0 0 0 4px rgba(37,99,235,0.20)",
+  },
+  questionCirclePending: {
+    color: "#cbd5e1",
+    background: "#334155",
+    borderColor: "#64748b",
+  },
+  progressLegend: {
+    color: "#cbd5e1",
+    fontSize: "11px",
+    fontWeight: 800,
+    letterSpacing: "0.08em",
+    paddingBottom: "2px",
+  },
+  questionCircleClickable: {
+    cursor: "pointer",
+    transition: "transform 0.15s ease, box-shadow 0.15s ease",
+  },
+  questionCircleDisabled: {
+    cursor: "not-allowed",
+    opacity: 0.55,
+  },
+  confirmOverlay: {
+    position: "fixed",
+    inset: 0,
+    zIndex: 10030,
+    background: "rgba(2, 6, 23, 0.82)",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: "18px",
+  },
+  confirmCard: {
+    width: "min(760px, 96vw)",
+    maxHeight: "86vh",
+    overflow: "hidden",
+    display: "flex",
+    flexDirection: "column",
+    background: "#ffffff",
+    borderRadius: "16px",
+    padding: "20px",
+    boxShadow: "0 24px 70px rgba(0,0,0,0.4)",
+  },
+  confirmList: {
+    overflowY: "auto",
+    display: "flex",
+    flexDirection: "column",
+    gap: "10px",
+    padding: "2px 4px 8px 0",
+  },
+  confirmItem: {
+    border: "1px solid #e2e8f0",
+    borderRadius: "10px",
+    padding: "12px",
+    fontSize: "13px",
+    lineHeight: 1.5,
+  },
+  editAnswerBtn: {
+    marginTop: "8px",
+    border: "1px solid #0284c7",
+    background: "#eff6ff",
+    color: "#0369a1",
+    borderRadius: "7px",
+    padding: "6px 10px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  confirmActions: {
+    display: "flex",
+    justifyContent: "flex-end",
+    gap: "10px",
+    flexWrap: "wrap",
+    paddingTop: "12px",
+    borderTop: "1px solid #e2e8f0",
+    marginTop: "8px",
+  },
+  confirmSubmitBtn: {
+    border: "none",
+    background: "#16a34a",
+    color: "#ffffff",
+    borderRadius: "8px",
+    padding: "9px 14px",
+    fontWeight: 800,
+    cursor: "pointer",
+  },
   twoBoxesGrid: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+    gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
     gap: "24px",
     alignItems: "stretch",
     width: "100%",

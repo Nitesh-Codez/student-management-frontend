@@ -1,1390 +1,1868 @@
 import React, { useEffect, useMemo, useState } from "react";
 import api from "../services/api";
 
+const SUBJECT_LIST = [
+  "Hindi",
+  "English",
+  "Maths",
+  "Science",
+  "S.S.T",
+  "History",
+  "Geography",
+  "Civics",
+  "Chemistry",
+  "Biology",
+  "Physics",
+  "Computer",
+];
+
+const SUBJECT_ICONS = {
+  maths: "📐",
+  mathematics: "📐",
+  science: "🔬",
+  chemistry: "⚗️",
+  biology: "🧬",
+  physics: "⚛️",
+  english: "📖",
+  hindi: "🪶",
+  history: "🏛️",
+  geography: "🌍",
+  civics: "⚖️",
+  computer: "💻",
+  "s.s.t": "🌎",
+};
+
+const STOP_WORDS = new Set([
+  "chapter",
+  "ch",
+  "part",
+  "notes",
+  "note",
+  "pdf",
+  "lecture",
+  "lec",
+  "topic",
+  "unit",
+  "and",
+  "the",
+  "of",
+  "in",
+  "on",
+  "for",
+  "correct",
+  "new",
+  "final",
+  "updated",
+]);
+
+const normalizeSubject = (raw) => {
+  if (!raw) return "General";
+  const cleaned = String(raw).trim();
+  const match = SUBJECT_LIST.find(
+    (s) => s.toLowerCase() === cleaned.toLowerCase()
+  );
+  if (match) return match;
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+};
+
+// Normalizes chapter titles so minor spelling/word differences group together
+const getCanonicalChapterSignature = (rawTitle) => {
+  if (!rawTitle) return "untitled";
+  const tokens = String(rawTitle)
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .map((t) => {
+      // Singularize simple trailing 's' (e.g., blocks -> block, elements -> element)
+      if (t.length > 3 && t.endsWith("s")) {
+        return t.slice(0, -1);
+      }
+      return t;
+    })
+    .filter((t) => t && !STOP_WORDS.has(t));
+
+  // Deduplicate and sort tokens so word-order variants like "d and f" vs "f and d" match
+  const uniqueSorted = [...new Set(tokens)].sort();
+  return uniqueSorted.join("_") || String(rawTitle).trim().toLowerCase();
+};
+
+const getChapterGroupKey = (item) => {
+  const cls = String(item.class_name || "").trim().toLowerCase();
+  const sub = normalizeSubject(item.subject).toLowerCase();
+  const sig = getCanonicalChapterSignature(item.title);
+  return `${cls}__${sub}__${sig}`;
+};
+
+const getSubjectIcon = (sub) => {
+  const key = normalizeSubject(sub).toLowerCase();
+  return SUBJECT_ICONS[key] || "📘";
+};
+
 const AdminStudyMaterial = () => {
+  // ================= DATA STATES =================
   const [classes, setClasses] = useState([]);
-  const [selectedClass, setSelectedClass] = useState("");
-
-  const [title, setTitle] = useState("");
-  const [subject, setSubject] = useState("");
-  const [file, setFile] = useState(null);
-
-  const [materials, setMaterials] = useState([]);
   const [allMaterials, setAllMaterials] = useState([]);
 
+  // ================= HIERARCHY & FILTER STATES =================
+  const [selectedClass, setSelectedClass] = useState("");
+  const [selectedSubjectFolder, setSelectedSubjectFolder] = useState("");
+  const [filterSubject, setFilterSubject] = useState("All");
   const [search, setSearch] = useState("");
-  const [activeSubject, setActiveSubject] = useState("All");
+  const [viewMode, setViewMode] = useState("grid"); // "grid" | "list"
 
+  // ================= UPLOAD FORM STATES =================
+  const [uploadClass, setUploadClass] = useState("");
+  const [uploadSubject, setUploadSubject] = useState("");
+  const [title, setTitle] = useState("");
+  const [file, setFile] = useState(null);
+
+  // ================= STATUS STATES =================
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [message, setMessage] = useState("");
+  const [deletingId, setDeletingId] = useState(null);
+  const [message, setMessage] = useState({ type: "", text: "" });
 
-  const [viewMode, setViewMode] = useState("grid");
+  // ================= SINGLE PDF EDIT MODAL STATES =================
+  const [editingItem, setEditingItem] = useState(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editClass, setEditClass] = useState("");
+  const [editSubject, setEditSubject] = useState("");
+  const [editFile, setEditFile] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
-  const subjects = [
-    "Hindi",
-    "English",
-    "Maths",
-    "Science",
-    "S.S.T",
-    "History",
-    "Geography",
-    "Civics",
-    "Chemistry",
-    "Biology",
-    "Physics",
-    "Computer",
-  ];
+  // ================= GROUP CHAPTER RENAME MODAL STATES =================
+  const [renamingGroup, setRenamingGroup] = useState(null);
+  const [groupNewTitle, setGroupNewTitle] = useState("");
+  const [savingGroupRename, setSavingGroupRename] = useState(false);
 
-  // ================= FETCH CLASSES =================
   useEffect(() => {
-    fetchClasses();
+    initLibrary();
   }, []);
 
-  const fetchClasses = async () => {
+  const initLibrary = async () => {
+    setLoading(true);
     try {
-      const res = await api.get("/api/students");
-
-      if (res.data.success) {
-        const uniqueClasses = [
-          ...new Set(
-            res.data.students
-              .map((s) => s.class)
-              .filter(Boolean)
-          ),
-        ];
-
-        const sorted = uniqueClasses.sort((a, b) =>
-          a.localeCompare(b, undefined, { numeric: true })
-        );
-
-        setClasses(sorted);
-
-        // ALL classes initially
-        fetchAllMaterials(sorted);
+      let sortedClasses = [];
+      try {
+        const res = await api.get("/api/students");
+        if (res.data?.success && Array.isArray(res.data.students)) {
+          const unique = [
+            ...new Set(res.data.students.map((s) => s.class).filter(Boolean)),
+          ];
+          sortedClasses = unique.sort((a, b) =>
+            String(a).localeCompare(String(b), undefined, { numeric: true })
+          );
+        }
+      } catch (err) {
+        console.error("Students/classes fetch error:", err);
       }
-    } catch (err) {
-      console.error("Classes fetch failed:", err);
+
+      setClasses(sortedClasses);
+      await fetchAllMaterials(sortedClasses);
+    } finally {
+      setLoading(false);
     }
   };
 
-  // ================= FETCH ALL MATERIALS =================
-  const fetchAllMaterials = async (classList = classes) => {
+  const fetchMaterialsForClass = async (cls) => {
     try {
-      setLoading(true);
-
-      const results = await Promise.all(
-        classList.map(async (cls) => {
-          try {
-            const res = await api.get(`/api/study-material/${cls}`);
-
-            if (
-              res.data.success &&
-              Array.isArray(res.data.materials)
-            ) {
-              return res.data.materials;
-            }
-
-            return [];
-          } catch {
-            return [];
-          }
-        })
+      const res = await api.get(
+        `/api/study-material/${encodeURIComponent(cls)}`
       );
-
-      const combined = results.flat();
-
-      setAllMaterials(combined);
-      setMaterials(combined);
-    } catch (err) {
-      console.error("All materials fetch failed:", err);
-    } finally {
-      setLoading(false);
+      if (res.data?.success && Array.isArray(res.data.materials)) {
+        return res.data.materials;
+      }
+      return [];
+    } catch {
+      return [];
     }
   };
 
-  // ================= FETCH SELECTED CLASS =================
-  const fetchMaterials = async (cls) => {
+  const fetchAllMaterials = async (classList = classes) => {
+    setLoading(true);
     try {
-      setLoading(true);
+      const lists = await Promise.all(
+        classList.map((cls) => fetchMaterialsForClass(cls))
+      );
+      const combined = lists.flat();
+      setAllMaterials(combined);
 
-      if (!cls) {
-        setMaterials(allMaterials);
-        setActiveSubject("All");
-        return;
+      const extraClasses = [
+        ...new Set(combined.map((m) => m.class_name).filter(Boolean)),
+      ];
+      if (extraClasses.length > 0) {
+        setClasses((prev) => {
+          const merged = [...new Set([...prev, ...extraClasses])];
+          return merged.sort((a, b) =>
+            String(a).localeCompare(String(b), undefined, { numeric: true })
+          );
+        });
       }
-
-      const res = await api.get(`/api/study-material/${cls}`);
-
-      if (
-        res.data.success &&
-        Array.isArray(res.data.materials)
-      ) {
-        setMaterials(res.data.materials);
-      } else {
-        setMaterials([]);
-      }
-
-      setActiveSubject("All");
-    } catch (err) {
-      console.error("Fetch failed:", err);
-      setMaterials([]);
     } finally {
       setLoading(false);
     }
   };
 
-  // ================= CLASS CHANGE =================
-  const handleClassChange = (cls) => {
+  // ================= NAVIGATION HANDLERS =================
+  const handleOpenClassFolder = (cls) => {
     setSelectedClass(cls);
-    setSearch("");
-    setActiveSubject("All");
-
+    setSelectedSubjectFolder("");
+    setFilterSubject("All");
     if (cls) {
-      fetchMaterials(cls);
-    } else {
-      setMaterials(allMaterials);
+      setUploadClass(cls);
     }
   };
 
-  // ================= UPLOAD =================
-  const handleUpload = async () => {
-    if (!title || !subject || !selectedClass || !file) {
-      setMessage("⚠️ Please complete all fields.");
+  const handleOpenSubjectFolder = (sub) => {
+    setSelectedSubjectFolder(sub);
+    setFilterSubject(sub);
+    if (sub) {
+      setUploadSubject(sub);
+    }
+  };
+
+  const handleBackStep = () => {
+    if (selectedSubjectFolder) {
+      setSelectedSubjectFolder("");
+      setFilterSubject("All");
+    } else if (selectedClass) {
+      setSelectedClass("");
+      setSelectedSubjectFolder("");
+      setFilterSubject("All");
+    }
+  };
+
+  const handleResetAll = () => {
+    setSelectedClass("");
+    setSelectedSubjectFolder("");
+    setFilterSubject("All");
+    setSearch("");
+  };
+
+  // ================= UPLOAD (POST /upload) =================
+  const handleUpload = async (e) => {
+    e.preventDefault();
+    const targetClass = uploadClass || selectedClass;
+    const targetSubject = normalizeSubject(
+      uploadSubject || selectedSubjectFolder
+    );
+
+    if (!targetClass || !targetSubject || !title.trim() || !file) {
+      setMessage({
+        type: "error",
+        text: "Please select Class, Subject, Title, and PDF file.",
+      });
       return;
     }
 
     try {
       setUploading(true);
-      setMessage("");
+      setMessage({ type: "", text: "" });
 
       const formData = new FormData();
-
-      formData.append("title", title);
-      formData.append("class_name", selectedClass);
-      formData.append("subject", subject);
+      formData.append("title", title.trim());
+      formData.append("class_name", targetClass);
+      formData.append("subject", targetSubject);
       formData.append("file", file);
 
-      const res = await api.post(
-        "/api/study-material/upload",
-        formData,
-        {
-          headers: {
-            "Content-Type": "multipart/form-data",
-          },
-        }
-      );
+      const res = await api.post("/api/study-material/upload", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
 
-      if (res.data.success) {
-        setMessage("✅ Material uploaded successfully!");
-
+      if (res.data?.success !== false) {
+        setMessage({
+          type: "success",
+          text: `Uploaded "${title.trim()}" into Class ${targetClass} / ${targetSubject}.`,
+        });
         setTitle("");
-        setSubject("");
         setFile(null);
-
-        document.getElementById("pdfUpload").value = "";
+        const fileEl = document.getElementById("pdfUploadInput");
+        if (fileEl) fileEl.value = "";
 
         await fetchAllMaterials(classes);
-        await fetchMaterials(selectedClass);
+        setSelectedClass(targetClass);
+        setSelectedSubjectFolder(targetSubject);
+        setFilterSubject(targetSubject);
       }
     } catch (err) {
-      setMessage(
-        err.response?.data?.message ||
-          "❌ Upload failed. Please try again."
-      );
+      setMessage({
+        type: "error",
+        text: err.response?.data?.message || "Upload failed. Please try again.",
+      });
     } finally {
       setUploading(false);
     }
   };
 
-  // ================= DOWNLOAD =================
-  const getDownloadUrl = (material) => {
-    if (material.storage_type === "cloudinary") {
-      return `${material.file_path}?fl_attachment=true`;
-    }
-
-    return material.file_path;
+  // ================= SINGLE PDF EDIT (PUT /:id) =================
+  const openEditModal = (item) => {
+    setEditingItem(item);
+    setEditTitle(item.title || "");
+    setEditClass(item.class_name || "");
+    setEditSubject(normalizeSubject(item.subject));
+    setEditFile(null);
   };
 
-  // ================= FILTER =================
-  const filteredMaterials = useMemo(() => {
-    return materials.filter((m) => {
-      const matchesSubject =
-        activeSubject === "All" ||
-        m.subject?.toLowerCase() ===
-          activeSubject.toLowerCase();
+  const closeEditModal = () => {
+    setEditingItem(null);
+    setEditTitle("");
+    setEditClass("");
+    setEditSubject("");
+    setEditFile(null);
+  };
 
-      const query = search.toLowerCase().trim();
+  const handleUpdateMaterial = async (e) => {
+    e.preventDefault();
+    if (!editingItem) return;
+
+    const id = editingItem._id || editingItem.id;
+    if (!id) {
+      setMessage({ type: "error", text: "Material ID not found." });
+      return;
+    }
+
+    if (!editTitle.trim() || !editClass || !editSubject) {
+      setMessage({
+        type: "error",
+        text: "Title, Class, and Subject are required.",
+      });
+      return;
+    }
+
+    try {
+      setSavingEdit(true);
+      setMessage({ type: "", text: "" });
+
+      const formData = new FormData();
+      formData.append("title", editTitle.trim());
+      formData.append("class_name", editClass);
+      formData.append("subject", normalizeSubject(editSubject));
+      if (editFile) {
+        formData.append("file", editFile);
+      }
+
+      const res = await api.put(`/api/study-material/${id}`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+
+      if (res.data?.success !== false) {
+        setMessage({
+          type: "success",
+          text: "Material updated successfully.",
+        });
+        closeEditModal();
+        await fetchAllMaterials(classes);
+      }
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text: err.response?.data?.message || "Failed to update material.",
+      });
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  // ================= RENAME ALL PDFs IN CHAPTER GROUP =================
+  const openGroupRenameModal = (group) => {
+    setRenamingGroup(group);
+    setGroupNewTitle(group.title || "");
+  };
+
+  const closeGroupRenameModal = () => {
+    setRenamingGroup(null);
+    setGroupNewTitle("");
+  };
+
+  const handleSaveGroupRename = async (e) => {
+    e.preventDefault();
+    if (!renamingGroup || !groupNewTitle.trim()) return;
+
+    try {
+      setSavingGroupRename(true);
+      setMessage({ type: "", text: "" });
+
+      await Promise.all(
+        renamingGroup.files.map((pdfItem) => {
+          const id = pdfItem._id || pdfItem.id;
+          return api.put(`/api/study-material/${id}`, {
+            title: groupNewTitle.trim(),
+            class_name: pdfItem.class_name,
+            subject: normalizeSubject(pdfItem.subject),
+          });
+        })
+      );
+
+      setMessage({
+        type: "success",
+        text: `Updated ${renamingGroup.files.length} PDFs to "${groupNewTitle.trim()}".`,
+      });
+      closeGroupRenameModal();
+      await fetchAllMaterials(classes);
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text:
+          err.response?.data?.message ||
+          "Could not update all files in this chapter.",
+      });
+    } finally {
+      setSavingGroupRename(false);
+    }
+  };
+
+  // ================= DELETE (DELETE /:id) =================
+  const handleDeleteMaterial = async (item) => {
+    const id = item._id || item.id;
+    if (!id) {
+      setMessage({ type: "error", text: "Material ID missing." });
+      return;
+    }
+
+    const ok = window.confirm(
+      `Delete "${item.title}" from Class ${item.class_name} (${normalizeSubject(
+        item.subject
+      )})?`
+    );
+    if (!ok) return;
+
+    try {
+      setDeletingId(id);
+      setMessage({ type: "", text: "" });
+
+      const res = await api.delete(`/api/study-material/${id}`);
+      if (res.data?.success !== false) {
+        setMessage({
+          type: "success",
+          text: `Deleted "${item.title}".`,
+        });
+        await fetchAllMaterials(classes);
+      }
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text: err.response?.data?.message || "Failed to delete material.",
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  // ================= COMPUTED FOLDER & CHAPTER GROUP DATA =================
+  const getDownloadUrl = (item) => {
+    if (item.storage_type === "cloudinary" && item.file_path) {
+      return `${item.file_path}?fl_attachment=true`;
+    }
+    return item.file_path;
+  };
+
+  const classScopedMaterials = useMemo(() => {
+    if (!selectedClass) return allMaterials;
+    return allMaterials.filter(
+      (m) => String(m.class_name) === String(selectedClass)
+    );
+  }, [allMaterials, selectedClass]);
+
+  const availableSubjectFolders = useMemo(() => {
+    const map = new Map();
+
+    classScopedMaterials.forEach((item) => {
+      const normSub = normalizeSubject(item.subject);
+      if (!map.has(normSub)) {
+        map.set(normSub, []);
+      }
+      map.get(normSub).push(item);
+    });
+
+    const q = search.toLowerCase().trim();
+
+    return Array.from(map.entries())
+      .map(([subjectName, items]) => {
+        const chapterMap = new Map();
+        items.forEach((it) => {
+          const cKey = getChapterGroupKey(it);
+          chapterMap.set(cKey, (chapterMap.get(cKey) || 0) + 1);
+        });
+        const multiFileChapterCount = Array.from(chapterMap.values()).filter(
+          (c) => c > 1
+        ).length;
+
+        return {
+          subject: subjectName,
+          items,
+          fileCount: items.length,
+          multiFileChapterCount,
+        };
+      })
+      .filter((entry) => entry.fileCount > 0)
+      .filter((entry) => {
+        if (!q) return true;
+        return (
+          entry.subject.toLowerCase().includes(q) ||
+          entry.items.some(
+            (m) =>
+              m.title?.toLowerCase().includes(q) ||
+              String(m.class_name || "").toLowerCase().includes(q)
+          )
+        );
+      })
+      .sort((a, b) => a.subject.localeCompare(b.subject));
+  }, [classScopedMaterials, search]);
+
+  // Group matching files by canonical chapter key so same/variant chapter titles stay in 1 card
+  const groupedChapterEntries = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    const activeSub = selectedSubjectFolder || filterSubject;
+
+    const matching = classScopedMaterials.filter((item) => {
+      const normSub = normalizeSubject(item.subject);
+      const matchesSub =
+        !activeSub ||
+        activeSub === "All" ||
+        normSub.toLowerCase() === activeSub.toLowerCase();
 
       const matchesSearch =
-        !query ||
-        m.title?.toLowerCase().includes(query) ||
-        m.subject?.toLowerCase().includes(query) ||
-        m.class_name?.toLowerCase().includes(query);
+        !q ||
+        item.title?.toLowerCase().includes(q) ||
+        normSub.toLowerCase().includes(q) ||
+        String(item.class_name || "").toLowerCase().includes(q);
 
-      return matchesSubject && matchesSearch;
-    });
-  }, [materials, activeSubject, search]);
-
-  // ================= STATS =================
-  const totalMaterials = materials.length;
-
-  const totalSubjects = new Set(
-    materials.map((m) => m.subject)
-  ).size;
-
-  const totalClasses = new Set(
-    materials.map((m) => m.class_name)
-  ).size;
-
-  // ================= SUBJECT COUNTS =================
-  const subjectCounts = useMemo(() => {
-    const counts = {};
-
-    materials.forEach((m) => {
-      counts[m.subject] =
-        (counts[m.subject] || 0) + 1;
+      return matchesSub && matchesSearch;
     });
 
-    return counts;
-  }, [materials]);
+    const groupsMap = new Map();
+    matching.forEach((item) => {
+      const key = getChapterGroupKey(item);
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          key,
+          // Pick cleanest / longest descriptive title as group heading
+          title: item.title || "Untitled Chapter",
+          class_name: item.class_name,
+          subject: normalizeSubject(item.subject),
+          files: [],
+        });
+      }
+      const group = groupsMap.get(key);
+      if (
+        (item.title || "").length > (group.title || "").length &&
+        !(item.title || "").toLowerCase().includes("correct")
+      ) {
+        group.title = item.title;
+      }
+      group.files.push(item);
+    });
+
+    return Array.from(groupsMap.values()).sort((a, b) => {
+      const subCmp = a.subject.localeCompare(b.subject);
+      if (subCmp !== 0) return subCmp;
+      return a.title.localeCompare(b.title, undefined, { numeric: true });
+    });
+  }, [classScopedMaterials, selectedSubjectFolder, filterSubject, search]);
+
+  const explorerStage = useMemo(() => {
+    if (selectedSubjectFolder || filterSubject !== "All" || search.trim()) {
+      return "files";
+    }
+    if (selectedClass) {
+      return "subjects";
+    }
+    return "classes";
+  }, [selectedClass, selectedSubjectFolder, filterSubject, search]);
 
   return (
     <div style={styles.page}>
-      {/* ================= TOP NAV ================= */}
+      {/* ================= TOP HEADER ================= */}
       <header style={styles.topHeader}>
-        <div style={styles.brandArea}>
-          <div style={styles.logoBox}>📚</div>
-
+        <div style={styles.brandLeft}>
+          <div style={styles.brandIcon}>📂</div>
           <div>
-            <div style={styles.brandTitle}>
-              Smart Student Library
-            </div>
-
-            <div style={styles.brandSubtitle}>
-              Academic Resource Management
+            <div style={styles.brandTitle}>Smart Student Library</div>
+            <div style={styles.brandSub}>
+              Class Folders → Active Subject Folders → Chapter PDFs
             </div>
           </div>
         </div>
-
-        <div style={styles.headerBadge}>
-          🛡️ Admin Library
-        </div>
+        <div style={styles.adminPill}>Administrator</div>
       </header>
 
-      {/* ================= HERO ================= */}
-      <section style={styles.hero}>
-        <div style={styles.heroText}>
-          <div style={styles.heroSmall}>
-            DIGITAL ACADEMIC LIBRARY
-          </div>
-
-          <h1 style={styles.heroTitle}>
-            Everything your students
-            <br />
-            <span style={styles.heroGradient}>
-              need to learn.
+      {/* ================= SEPARATE CLASS SELECTOR BAR ================= */}
+      <section style={styles.classSelectorStrip}>
+        <div style={styles.selectorInner}>
+          <div style={styles.selectorLabelGroup}>
+            <span style={styles.selectorLabel}>SELECT CLASS FOLDER:</span>
+            <span style={styles.selectorHint}>
+              Open a class to view its subject folders
             </span>
-          </h1>
-
-          <p style={styles.heroDescription}>
-            Organize notes, chapters, study material and
-            resources class-wise and subject-wise in one
-            powerful library.
-          </p>
-        </div>
-
-        <div style={styles.heroIcon}>
-          📖
-        </div>
-      </section>
-
-      {/* ================= STATS ================= */}
-      <section style={styles.statsGrid}>
-        <StatCard
-          icon="📚"
-          title="Total Materials"
-          value={totalMaterials}
-          text="Available resources"
-          type="purple"
-        />
-
-        <StatCard
-          icon="🎓"
-          title="Classes"
-          value={totalClasses}
-          text="Classes covered"
-          type="blue"
-        />
-
-        <StatCard
-          icon="📘"
-          title="Subjects"
-          value={totalSubjects}
-          text="Active subjects"
-          type="green"
-        />
-
-        <StatCard
-          icon="⚡"
-          title="Library Status"
-          value="LIVE"
-          text="System operational"
-          type="orange"
-        />
-      </section>
-
-      {/* ================= MAIN GRID ================= */}
-      <div style={styles.mainGrid}>
-        {/* ================= UPLOAD PANEL ================= */}
-        <section style={styles.uploadPanel}>
-          <div style={styles.panelHeader}>
-            <div>
-              <div style={styles.panelKicker}>
-                LIBRARY MANAGEMENT
-              </div>
-
-              <h2 style={styles.panelTitle}>
-                Add New Material
-              </h2>
-            </div>
-
-            <div style={styles.uploadIcon}>
-              ⬆
-            </div>
           </div>
 
-          <div style={styles.form}>
-            {/* CLASS */}
-            <div style={styles.field}>
-              <label style={styles.label}>
-                CLASS
-              </label>
-
-              <select
-                value={selectedClass}
-                onChange={(e) =>
-                  handleClassChange(e.target.value)
-                }
-                style={styles.input}
-              >
-                <option value="">
-                  Select class
+          <div style={styles.selectorControls}>
+            <select
+              aria-label="Select Class"
+              value={selectedClass}
+              onChange={(e) => handleOpenClassFolder(e.target.value)}
+              style={styles.classDropdown}
+            >
+              <option value="">All Classes (Root Folders)</option>
+              {classes.map((cls) => (
+                <option key={cls} value={cls}>
+                  Class {cls}
                 </option>
+              ))}
+            </select>
 
-                {classes.map((cls, index) => (
-                  <option key={index} value={cls}>
-                    {cls}
+            <div style={styles.classQuickPills}>
+              <button
+                type="button"
+                onClick={() => handleOpenClassFolder("")}
+                style={{
+                  ...styles.quickClassBtn,
+                  background: !selectedClass ? "#1e293b" : "#ffffff",
+                  color: !selectedClass ? "#ffffff" : "#1e293b",
+                }}
+              >
+                All Classes
+              </button>
+              {classes.map((cls) => {
+                const active = String(selectedClass) === String(cls);
+                return (
+                  <button
+                    key={cls}
+                    type="button"
+                    onClick={() => handleOpenClassFolder(cls)}
+                    style={{
+                      ...styles.quickClassBtn,
+                      background: active ? "#1d4ed8" : "#ffffff",
+                      color: active ? "#ffffff" : "#1e293b",
+                    }}
+                  >
+                    Class {cls}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ================= STATUS MESSAGE ================= */}
+      {message.text && (
+        <div style={styles.messageWrap}>
+          <div
+            style={{
+              ...styles.messageBox,
+              background:
+                message.type === "success" ? "#ecfdf5" : "#fef2f2",
+              color: message.type === "success" ? "#065f46" : "#991b1b",
+              borderColor:
+                message.type === "success" ? "#6ee7b7" : "#fca5a5",
+            }}
+          >
+            <span>{message.text}</span>
+            <button
+              type="button"
+              onClick={() => setMessage({ type: "", text: "" })}
+              style={styles.closeBtn}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MAIN TWO-COLUMN WORKSPACE ================= */}
+      <main style={styles.workspace}>
+        {/* LEFT PANEL: UPLOAD FORM */}
+        <aside style={styles.uploadPanel}>
+          <div style={styles.panelHead}>
+            <h2 style={styles.panelHeading}>Upload New Material</h2>
+            <p style={styles.panelDesc}>
+              Same or matching chapter PDFs stay grouped in one card.
+            </p>
+          </div>
+
+          <form onSubmit={handleUpload} style={styles.form}>
+            <div style={styles.field}>
+              <label style={styles.label}>CLASS</label>
+              <select
+                value={uploadClass}
+                onChange={(e) => setUploadClass(e.target.value)}
+                style={styles.input}
+                required
+              >
+                <option value="">-- Select Class --</option>
+                {classes.map((cls) => (
+                  <option key={cls} value={cls}>
+                    Class {cls}
                   </option>
                 ))}
               </select>
             </div>
 
-            {/* SUBJECT */}
             <div style={styles.field}>
-              <label style={styles.label}>
-                SUBJECT
-              </label>
-
+              <label style={styles.label}>SUBJECT</label>
               <select
-                value={subject}
-                onChange={(e) =>
-                  setSubject(e.target.value)
-                }
+                value={uploadSubject}
+                onChange={(e) => setUploadSubject(e.target.value)}
                 style={styles.input}
+                required
               >
-                <option value="">
-                  Select subject
-                </option>
-
-                {subjects.map((sub, index) => (
-                  <option key={index} value={sub}>
+                <option value="">-- Select Subject --</option>
+                {SUBJECT_LIST.map((sub) => (
+                  <option key={sub} value={sub}>
                     {sub}
                   </option>
                 ))}
               </select>
             </div>
 
-            {/* TITLE */}
             <div style={styles.field}>
-              <label style={styles.label}>
-                MATERIAL TITLE
-              </label>
-
+              <label style={styles.label}>CHAPTER / FILE TITLE</label>
               <input
+                type="text"
                 value={title}
-                onChange={(e) =>
-                  setTitle(e.target.value)
-                }
-                placeholder="e.g. Chapter 1 - Real Numbers"
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. d and f Block Elements"
                 style={styles.input}
+                required
               />
             </div>
 
-            {/* FILE */}
             <div style={styles.field}>
-              <label style={styles.label}>
-                PDF DOCUMENT
-              </label>
-
-              <label style={styles.fileDrop}>
-                <div style={styles.fileIcon}>
-                  📄
-                </div>
-
-                <div>
-                  <strong>
-                    {file
-                      ? file.name
-                      : "Choose PDF file"}
-                  </strong>
-
+              <label style={styles.label}>PDF DOCUMENT</label>
+              <label htmlFor="pdfUploadInput" style={styles.filePicker}>
+                <span>📄</span>
+                <div style={styles.filePickerText}>
+                  <strong>{file ? file.name : "Choose PDF File"}</strong>
                   <small>
                     {file
-                      ? `${(
-                          file.size /
-                          1024 /
-                          1024
-                        ).toFixed(2)} MB`
-                      : "PDF documents only"}
+                      ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
+                      : "PDF format only"}
                   </small>
                 </div>
-
-                <input
-                  id="pdfUpload"
-                  type="file"
-                  accept="application/pdf"
-                  onChange={(e) =>
-                    setFile(e.target.files[0])
-                  }
-                  style={{ display: "none" }}
-                />
               </label>
+              <input
+                id="pdfUploadInput"
+                type="file"
+                accept="application/pdf"
+                onChange={(e) => setFile(e.target.files?.[0] || null)}
+                style={{ display: "none" }}
+              />
             </div>
 
-            {/* MESSAGE */}
-            {message && (
-              <div
-                style={{
-                  ...styles.message,
-                  color: message.startsWith("✅")
-                    ? "#047857"
-                    : "#b91c1c",
-                  background:
-                    message.startsWith("✅")
-                      ? "#ecfdf5"
-                      : "#fef2f2",
-                }}
-              >
-                {message}
-              </div>
-            )}
-
-            {/* BUTTON */}
             <button
-              onClick={handleUpload}
+              type="submit"
               disabled={uploading}
               style={{
-                ...styles.uploadButton,
+                ...styles.submitBtn,
                 opacity: uploading ? 0.7 : 1,
               }}
             >
-              {uploading
-                ? "Uploading..."
-                : "⬆  Upload to Library"}
+              {uploading ? "Uploading..." : "Upload to Folder"}
             </button>
-          </div>
-        </section>
+          </form>
+        </aside>
 
-        {/* ================= LIBRARY PANEL ================= */}
-        <section style={styles.libraryPanel}>
-          <div style={styles.libraryHeader}>
-            <div>
-              <div style={styles.panelKicker}>
-                RESOURCE EXPLORER
+        {/* RIGHT PANEL: FOLDER EXPLORER */}
+        <section style={styles.explorerPanel}>
+          <div style={styles.explorerHeader}>
+            <div style={styles.navLeft}>
+              {(selectedClass || selectedSubjectFolder) && (
+                <button
+                  type="button"
+                  onClick={handleBackStep}
+                  style={styles.backBtn}
+                >
+                  ← Back
+                </button>
+              )}
+
+              <div>
+                <div style={styles.breadcrumb}>
+                  <span style={styles.crumbLink} onClick={handleResetAll}>
+                    Classes
+                  </span>
+                  {selectedClass && (
+                    <>
+                      <span>/</span>
+                      <span
+                        style={styles.crumbLink}
+                        onClick={() => handleOpenClassFolder(selectedClass)}
+                      >
+                        Class {selectedClass}
+                      </span>
+                    </>
+                  )}
+                  {selectedSubjectFolder && (
+                    <>
+                      <span>/</span>
+                      <strong>{selectedSubjectFolder}</strong>
+                    </>
+                  )}
+                </div>
+
+                <h2 style={styles.explorerTitle}>
+                  {explorerStage === "classes" && "Class Folders"}
+                  {explorerStage === "subjects" &&
+                    `Class ${selectedClass} — Subject Folders`}
+                  {explorerStage === "files" &&
+                    `${
+                      selectedClass ? `Class ${selectedClass}` : "All Classes"
+                    } / ${
+                      selectedSubjectFolder || filterSubject || "Search Results"
+                    }`}
+                </h2>
               </div>
-
-              <h2 style={styles.panelTitle}>
-                Browse Library
-              </h2>
             </div>
 
-            <div style={styles.viewButtons}>
+            <div style={styles.viewSwitch}>
               <button
+                type="button"
                 onClick={() => setViewMode("grid")}
                 style={{
-                  ...styles.viewButton,
-                  background:
-                    viewMode === "grid"
-                      ? "#111827"
-                      : "#f8fafc",
-                  color:
-                    viewMode === "grid"
-                      ? "#fff"
-                      : "#64748b",
+                  ...styles.switchBtn,
+                  background: viewMode === "grid" ? "#1e293b" : "transparent",
+                  color: viewMode === "grid" ? "#ffffff" : "#334155",
                 }}
               >
-                ▦
+                Grid View
               </button>
-
               <button
+                type="button"
                 onClick={() => setViewMode("list")}
                 style={{
-                  ...styles.viewButton,
-                  background:
-                    viewMode === "list"
-                      ? "#111827"
-                      : "#f8fafc",
-                  color:
-                    viewMode === "list"
-                      ? "#fff"
-                      : "#64748b",
+                  ...styles.switchBtn,
+                  background: viewMode === "list" ? "#1e293b" : "transparent",
+                  color: viewMode === "list" ? "#ffffff" : "#334155",
                 }}
               >
-                ☰
+                List View
               </button>
             </div>
           </div>
 
-          {/* SEARCH */}
-          <div style={styles.searchBox}>
-            <span>⌕</span>
-
+          {/* SEARCH INPUT */}
+          <div style={styles.searchRow}>
             <input
+              type="text"
               value={search}
-              onChange={(e) =>
-                setSearch(e.target.value)
-              }
-              placeholder="Search chapter, subject or class..."
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search chapter, subject, or class..."
               style={styles.searchInput}
             />
-
             {search && (
               <button
+                type="button"
                 onClick={() => setSearch("")}
-                style={styles.clearButton}
+                style={styles.clearBtn}
               >
                 ×
               </button>
             )}
           </div>
 
-          {/* CLASS FILTER */}
-          <div style={styles.filterRow}>
-            <button
-              onClick={() => handleClassChange("")}
-              style={{
-                ...styles.classFilter,
-                background:
-                  !selectedClass
-                    ? "#111827"
-                    : "#fff",
-                color:
-                  !selectedClass
-                    ? "#fff"
-                    : "#475569",
-              }}
-            >
-              All Classes
-            </button>
-
-            {classes.map((cls) => (
+          {/* SUBJECT FILTER BAR: ONLY ACTIVE SUBJECTS WITH MATERIALS */}
+          {availableSubjectFolders.length > 0 && (
+            <div style={styles.subjectFilterBar}>
               <button
-                key={cls}
-                onClick={() =>
-                  handleClassChange(cls)
-                }
-                style={{
-                  ...styles.classFilter,
-                  background:
-                    selectedClass === cls
-                      ? "#4f46e5"
-                      : "#fff",
-                  color:
-                    selectedClass === cls
-                      ? "#fff"
-                      : "#475569",
-                }}
-              >
-                Class {cls}
-              </button>
-            ))}
-          </div>
-
-          {/* SUBJECT FILTER */}
-          <div style={styles.subjectScroll}>
-            <button
-              onClick={() =>
-                setActiveSubject("All")
-              }
-              style={{
-                ...styles.subjectButton,
-                background:
-                  activeSubject === "All"
-                    ? "#ede9fe"
-                    : "#f8fafc",
-                color:
-                  activeSubject === "All"
-                    ? "#6d28d9"
-                    : "#64748b",
-              }}
-            >
-              All
-            </button>
-
-            {subjects
-              .filter(
-                (sub) => subjectCounts[sub]
-              )
-              .map((sub) => (
-                <button
-                  key={sub}
-                  onClick={() =>
-                    setActiveSubject(sub)
-                  }
-                  style={{
-                    ...styles.subjectButton,
-                    background:
-                      activeSubject === sub
-                        ? "#ede9fe"
-                        : "#f8fafc",
-                    color:
-                      activeSubject === sub
-                        ? "#6d28d9"
-                        : "#64748b",
-                  }}
-                >
-                  {sub}
-                  <span style={styles.countBadge}>
-                    {subjectCounts[sub]}
-                  </span>
-                </button>
-              ))}
-          </div>
-
-          {/* RESULT COUNT */}
-          <div style={styles.resultBar}>
-            <span>
-              Showing{" "}
-              <strong>
-                {filteredMaterials.length}
-              </strong>{" "}
-              resources
-            </span>
-
-            {(selectedClass ||
-              activeSubject !== "All" ||
-              search) && (
-              <button
+                type="button"
                 onClick={() => {
-                  setSelectedClass("");
-                  setActiveSubject("All");
-                  setSearch("");
-                  setMaterials(allMaterials);
+                  setSelectedSubjectFolder("");
+                  setFilterSubject("All");
                 }}
-                style={styles.resetButton}
+                style={{
+                  ...styles.subjectChip,
+                  background:
+                    !selectedSubjectFolder && filterSubject === "All"
+                      ? "#1e293b"
+                      : "#f1f5f9",
+                  color:
+                    !selectedSubjectFolder && filterSubject === "All"
+                      ? "#ffffff"
+                      : "#1e293b",
+                }}
               >
-                Reset filters
+                All ({classScopedMaterials.length})
               </button>
-            )}
-          </div>
 
-          {/* ================= MATERIALS ================= */}
-          {loading ? (
-            <div style={styles.emptyState}>
-              <div style={styles.loader}></div>
+              {availableSubjectFolders.map((entry) => {
+                const isSelected =
+                  selectedSubjectFolder === entry.subject ||
+                  (!selectedSubjectFolder && filterSubject === entry.subject);
 
-              <h3>
-                Loading library...
-              </h3>
-
-              <p>
-                Fetching your academic resources
-              </p>
+                return (
+                  <button
+                    key={entry.subject}
+                    type="button"
+                    onClick={() => handleOpenSubjectFolder(entry.subject)}
+                    style={{
+                      ...styles.subjectChip,
+                      background: isSelected ? "#1d4ed8" : "#f1f5f9",
+                      color: isSelected ? "#ffffff" : "#1e293b",
+                    }}
+                  >
+                    <span>{getSubjectIcon(entry.subject)}</span>
+                    <span>{entry.subject}</span>
+                    <span style={styles.chipCount}>{entry.fileCount}</span>
+                  </button>
+                );
+              })}
             </div>
-          ) : filteredMaterials.length === 0 ? (
-            <div style={styles.emptyState}>
-              <div style={styles.emptyIcon}>
-                📭
+          )}
+
+          {/* ================= STAGE CONTENT ================= */}
+          {loading ? (
+            <div style={styles.emptyState}>Loading library folders...</div>
+          ) : explorerStage === "classes" ? (
+            classes.length === 0 ? (
+              <div style={styles.emptyState}>
+                No class folders found. Upload material or add classes.
               </div>
+            ) : (
+              <div style={styles.folderGrid}>
+                {classes.map((cls) => {
+                  const clsItems = allMaterials.filter(
+                    (m) => String(m.class_name) === String(cls)
+                  );
+                  const uniqueSubs = new Set(
+                    clsItems.map((m) => normalizeSubject(m.subject))
+                  ).size;
 
-              <h3>
-                No materials found
-              </h3>
-
-              <p>
-                Try another class, subject or search
-                keyword.
-              </p>
+                  return (
+                    <button
+                      key={cls}
+                      type="button"
+                      onClick={() => handleOpenClassFolder(cls)}
+                      style={styles.folderCard}
+                    >
+                      <div style={styles.folderIconBig}>📁</div>
+                      <div style={styles.folderCardTitle}>Class {cls}</div>
+                      <div style={styles.folderCardMeta}>
+                        {uniqueSubs}{" "}
+                        {uniqueSubs === 1 ? "Subject" : "Subjects"} •{" "}
+                        {clsItems.length}{" "}
+                        {clsItems.length === 1 ? "File" : "Files"}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : explorerStage === "subjects" ? (
+            availableSubjectFolders.length === 0 ? (
+              <div style={styles.emptyState}>
+                No subject folders with materials in Class {selectedClass} yet.
+              </div>
+            ) : (
+              <div style={styles.folderGrid}>
+                {availableSubjectFolders.map((entry) => (
+                  <button
+                    key={entry.subject}
+                    type="button"
+                    onClick={() => handleOpenSubjectFolder(entry.subject)}
+                    style={styles.folderCard}
+                  >
+                    <div style={styles.folderIconBig}>📂</div>
+                    <div style={styles.folderCardTitle}>
+                      {getSubjectIcon(entry.subject)} {entry.subject}
+                    </div>
+                    <div style={styles.folderCardMeta}>
+                      {entry.fileCount}{" "}
+                      {entry.fileCount === 1 ? "file" : "files"}
+                      {entry.multiFileChapterCount > 0 &&
+                        ` • ${entry.multiFileChapterCount} grouped chapter(s)`}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : groupedChapterEntries.length === 0 ? (
+            <div style={styles.emptyState}>
+              No PDF files found in this selection.
             </div>
           ) : (
             <div
               style={{
-                ...styles.materialGrid,
+                ...styles.filesContainer,
                 gridTemplateColumns:
                   viewMode === "grid"
-                    ? "repeat(auto-fill, minmax(230px, 1fr))"
+                    ? "repeat(auto-fill, minmax(300px, 1fr))"
                     : "1fr",
               }}
             >
-              {filteredMaterials.map(
-                (material, index) => (
-                  <MaterialCard
-                    key={material.id || index}
-                    material={material}
-                    viewMode={viewMode}
-                    getDownloadUrl={
-                      getDownloadUrl
-                    }
-                  />
-                )
-              )}
+              {groupedChapterEntries.map((group) => (
+                <ChapterGroupCard
+                  key={group.key}
+                  group={group}
+                  getDownloadUrl={getDownloadUrl}
+                  onOpenClass={() => handleOpenClassFolder(group.class_name)}
+                  onOpenSubject={() => handleOpenSubjectFolder(group.subject)}
+                  onEdit={openEditModal}
+                  onRenameGroup={() => openGroupRenameModal(group)}
+                  onDelete={handleDeleteMaterial}
+                  deletingId={deletingId}
+                />
+              ))}
             </div>
           )}
         </section>
-      </div>
+      </main>
 
-      <div style={styles.footer}>
-        <span>
-          📚 Smart Student Classes
-        </span>
+      {/* ================= EDIT SINGLE PDF MODAL (PUT /:id) ================= */}
+      {editingItem && (
+        <div style={styles.modalOverlay} onClick={closeEditModal}>
+          <div style={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+            <div style={styles.modalTop}>
+              <h3 style={styles.modalHeading}>Edit Study Material</h3>
+              <button
+                type="button"
+                onClick={closeEditModal}
+                style={styles.closeBtn}
+              >
+                ×
+              </button>
+            </div>
 
-        <span>
-          Digital Academic Library
-        </span>
-      </div>
-    </div>
-  );
-};
+            <form onSubmit={handleUpdateMaterial} style={styles.form}>
+              <div style={styles.field}>
+                <label style={styles.label}>TITLE</label>
+                <input
+                  type="text"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  style={styles.input}
+                  required
+                />
+              </div>
 
-/* =========================================================
-   STAT CARD
-========================================================= */
+              <div style={styles.row2}>
+                <div style={styles.field}>
+                  <label style={styles.label}>CLASS</label>
+                  <select
+                    value={editClass}
+                    onChange={(e) => setEditClass(e.target.value)}
+                    style={styles.input}
+                    required
+                  >
+                    <option value="">Select Class</option>
+                    {classes.map((cls) => (
+                      <option key={cls} value={cls}>
+                        Class {cls}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-const StatCard = ({
-  icon,
-  title,
-  value,
-  text,
-  type,
-}) => {
-  const colors = {
-    purple: "#7c3aed",
-    blue: "#2563eb",
-    green: "#059669",
-    orange: "#ea580c",
-  };
+                <div style={styles.field}>
+                  <label style={styles.label}>SUBJECT</label>
+                  <select
+                    value={editSubject}
+                    onChange={(e) => setEditSubject(e.target.value)}
+                    style={styles.input}
+                    required
+                  >
+                    <option value="">Select Subject</option>
+                    {SUBJECT_LIST.map((sub) => (
+                      <option key={sub} value={sub}>
+                        {sub}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-  return (
-    <div style={styles.statCard}>
-      <div
-        style={{
-          ...styles.statIcon,
-          background: `${colors[type]}15`,
-          color: colors[type],
-        }}
-      >
-        {icon}
-      </div>
+              <div style={styles.field}>
+                <label style={styles.label}>REPLACE PDF (OPTIONAL)</label>
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  onChange={(e) => setEditFile(e.target.files?.[0] || null)}
+                  style={styles.fileInput}
+                />
+              </div>
 
-      <div>
-        <div style={styles.statTitle}>
-          {title}
-        </div>
-
-        <div
-          style={{
-            ...styles.statValue,
-            color: colors[type],
-          }}
-        >
-          {value}
-        </div>
-
-        <div style={styles.statText}>
-          {text}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* =========================================================
-   MATERIAL CARD
-========================================================= */
-
-const MaterialCard = ({
-  material,
-  viewMode,
-  getDownloadUrl,
-}) => {
-  const getSubjectIcon = (subject) => {
-    const icons = {
-      Maths: "📐",
-      Mathematics: "📐",
-      Science: "🔬",
-      Chemistry: "⚗️",
-      Biology: "🧬",
-      Physics: "⚛️",
-      English: "📖",
-      Hindi: "🪶",
-      History: "🏛️",
-      Geography: "🌍",
-      Civics: "⚖️",
-      Computer: "💻",
-      "S.S.T": "🌎",
-    };
-
-    return icons[subject] || "📚";
-  };
-
-  if (viewMode === "list") {
-    return (
-      <div style={styles.listCard}>
-        <div style={styles.listIcon}>
-          {getSubjectIcon(material.subject)}
-        </div>
-
-        <div style={styles.listInfo}>
-          <div style={styles.subjectMini}>
-            {material.subject}
+              <div style={styles.modalFooter}>
+                <button
+                  type="button"
+                  onClick={closeEditModal}
+                  style={styles.cancelBtn}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  style={styles.submitBtn}
+                >
+                  {savingEdit ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
           </div>
-
-          <h3 style={styles.listTitle}>
-            {material.title}
-          </h3>
-
-          <span style={styles.classMini}>
-            Class {material.class_name}
-          </span>
         </div>
+      )}
 
-        <div style={styles.listActions}>
-          <a
-            href={material.file_path}
-            target="_blank"
-            rel="noreferrer"
-            style={styles.viewButtonLarge}
-          >
-            👁 View
-          </a>
+      {/* ================= RENAME ALL FILES IN GROUP MODAL ================= */}
+      {renamingGroup && (
+        <div style={styles.modalOverlay} onClick={closeGroupRenameModal}>
+          <div style={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+            <div style={styles.modalTop}>
+              <h3 style={styles.modalHeading}>
+                Rename All {renamingGroup.files.length} PDFs in Chapter
+              </h3>
+              <button
+                type="button"
+                onClick={closeGroupRenameModal}
+                style={styles.closeBtn}
+              >
+                ×
+              </button>
+            </div>
 
-          <a
-            href={getDownloadUrl(material)}
-            target="_blank"
-            rel="noreferrer"
-            style={styles.downloadButton}
-          >
-            ↓
-          </a>
+            <form onSubmit={handleSaveGroupRename} style={styles.form}>
+              <div style={styles.field}>
+                <label style={styles.label}>UNIFIED CHAPTER TITLE</label>
+                <input
+                  type="text"
+                  value={groupNewTitle}
+                  onChange={(e) => setGroupNewTitle(e.target.value)}
+                  style={styles.input}
+                  required
+                />
+              </div>
+
+              <div style={styles.modalFooter}>
+                <button
+                  type="button"
+                  onClick={closeGroupRenameModal}
+                  style={styles.cancelBtn}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingGroupRename}
+                  style={styles.submitBtn}
+                >
+                  {savingGroupRename ? "Updating..." : "Apply to All"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
-      </div>
-    );
-  }
+      )}
+    </div>
+  );
+};
+
+/* =========================================================
+   CHAPTER GROUP CARD (HOLDS 1 OR MULTIPLE PDFs OF CHAPTER)
+========================================================= */
+
+const ChapterGroupCard = ({
+  group,
+  getDownloadUrl,
+  onOpenClass,
+  onOpenSubject,
+  onEdit,
+  onRenameGroup,
+  onDelete,
+  deletingId,
+}) => {
+  const icon = getSubjectIcon(group.subject);
+  const isMulti = group.files.length > 1;
 
   return (
-    <div style={styles.materialCard}>
-      <div style={styles.materialTop}>
-        <div style={styles.pdfIcon}>
-          📄
-        </div>
-
-        <div style={styles.subjectPill}>
-          {material.subject}
+    <div
+      style={{
+        ...styles.chapterCard,
+        borderColor: isMulti ? "#93c5fd" : "#d1d5db",
+        background: isMulti ? "#f8fbff" : "#ffffff",
+      }}
+    >
+      <div style={styles.chapterCardHeader}>
+        <div style={styles.chapterTitleWrap}>
+          <span style={styles.chapterIcon}>{isMulti ? "🗂️" : icon}</span>
+          <div>
+            <h3 style={styles.chapterTitle}>{group.title}</h3>
+            <div style={styles.metaBadges}>
+              <button
+                type="button"
+                onClick={onOpenClass}
+                style={styles.miniFolderTag}
+              >
+                📁 Class {group.class_name}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSubject}
+                style={styles.miniSubjectTag}
+              >
+                {icon} {group.subject}
+              </button>
+              {isMulti && (
+                <>
+                  <span style={styles.multiTag}>
+                    {group.files.length} PDFs grouped
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onRenameGroup}
+                    style={styles.renameAllBtn}
+                  >
+                    Rename All
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
-      <div style={styles.materialBody}>
-        <h3 style={styles.materialTitle}>
-          {material.title}
-        </h3>
+      <div style={styles.pdfStack}>
+        {group.files.map((pdfItem, idx) => {
+          const id = pdfItem._id || pdfItem.id;
+          const isDeleting = deletingId === id;
 
-        <div style={styles.materialClass}>
-          🎓 Class {material.class_name}
-        </div>
-      </div>
+          return (
+            <div
+              key={id || `${group.key}-${idx}`}
+              style={{
+                ...styles.pdfRow,
+                background: isMulti ? "#ffffff" : "#f9fafb",
+              }}
+            >
+              <div style={styles.pdfRowInfo}>
+                <span style={styles.pdfDocIcon}>📄</span>
+                <div style={styles.pdfTitleCol}>
+                  <span style={styles.pdfPartLabel}>
+                    {isMulti ? `PDF ${idx + 1}` : "PDF Document"}
+                  </span>
+                  {isMulti && pdfItem.title && (
+                    <span style={styles.originalVariantText}>
+                      ({pdfItem.title})
+                    </span>
+                  )}
+                </div>
+              </div>
 
-      <div style={styles.cardActions}>
-        <a
-          href={material.file_path}
-          target="_blank"
-          rel="noreferrer"
-          style={styles.viewButtonLarge}
-        >
-          👁 View
-        </a>
-
-        <a
-          href={getDownloadUrl(material)}
-          target="_blank"
-          rel="noreferrer"
-          style={styles.downloadButton}
-        >
-          ↓
-        </a>
+              <div style={styles.actionGroup}>
+                <a
+                  href={pdfItem.file_path}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={styles.btnView}
+                >
+                  View
+                </a>
+                <a
+                  href={getDownloadUrl(pdfItem)}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={styles.btnDownload}
+                >
+                  ↓
+                </a>
+                <button
+                  type="button"
+                  onClick={() => onEdit(pdfItem)}
+                  style={styles.btnEdit}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDelete(pdfItem)}
+                  disabled={isDeleting}
+                  style={styles.btnDelete}
+                >
+                  {isDeleting ? "..." : "Delete"}
+                </button>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
 };
 
 /* =========================================================
-   STYLES
+   TIMES NEW ROMAN & FOLDER EXPLORER STYLES
 ========================================================= */
+
+const serifFont = '"Times New Roman", Times, Georgia, serif';
 
 const styles = {
   page: {
     minHeight: "100vh",
-    background:
-      "linear-gradient(135deg,#f8fafc 0%,#eef2ff 45%,#f8fafc 100%)",
-    fontFamily:
-      "'Inter','Poppins',Arial,sans-serif",
+    background: "#f6f7fa",
+    fontFamily: serifFont,
     color: "#111827",
-    boxSizing: "border-box",
+    paddingBottom: "48px",
   },
-
   topHeader: {
-    height: "72px",
-    background: "rgba(255,255,255,.88)",
-    backdropFilter: "blur(18px)",
-    borderBottom: "1px solid #e5e7eb",
+    background: "#ffffff",
+    borderBottom: "1px solid #d1d5db",
+    padding: "14px 28px",
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    padding: "0 5%",
     position: "sticky",
     top: 0,
-    zIndex: 100,
+    zIndex: 20,
   },
-
-  brandArea: {
+  brandLeft: {
     display: "flex",
     alignItems: "center",
     gap: "12px",
   },
-
-  logoBox: {
-    width: "42px",
-    height: "42px",
-    borderRadius: "13px",
-    background:
-      "linear-gradient(135deg,#4f46e5,#7c3aed)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: "21px",
-    boxShadow:
-      "0 8px 20px rgba(79,70,229,.25)",
+  brandIcon: {
+    fontSize: "24px",
   },
-
   brandTitle: {
-    fontSize: "17px",
-    fontWeight: "800",
-    letterSpacing: "-.3px",
+    fontSize: "20px",
+    fontWeight: 700,
+    fontFamily: serifFont,
   },
-
-  brandSubtitle: {
-    fontSize: "10px",
-    color: "#94a3b8",
-    fontWeight: "600",
-    textTransform: "uppercase",
-    letterSpacing: ".7px",
+  brandSub: {
+    fontSize: "13px",
+    color: "#4b5563",
+    fontStyle: "italic",
   },
-
-  headerBadge: {
-    background: "#f1f5f9",
-    color: "#475569",
-    padding: "9px 14px",
-    borderRadius: "30px",
-    fontSize: "12px",
-    fontWeight: "700",
+  adminPill: {
+    border: "1px solid #111827",
+    padding: "5px 14px",
+    borderRadius: "4px",
+    fontSize: "13px",
+    fontWeight: 700,
   },
-
-  hero: {
-    maxWidth: "1300px",
-    margin: "30px auto 20px",
-    padding: "38px 42px",
-    borderRadius: "28px",
-    position: "relative",
-    overflow: "hidden",
-    background:
-      "linear-gradient(120deg,#111827,#312e81,#4f46e5)",
-    color: "#fff",
-    boxShadow:
-      "0 25px 60px rgba(79,70,229,.20)",
+  classSelectorStrip: {
+    background: "#eef2ff",
+    borderBottom: "1px solid #c7d2fe",
+    padding: "14px 28px",
   },
-
-  heroText: {
-    position: "relative",
-    zIndex: 2,
-    maxWidth: "650px",
-  },
-
-  heroSmall: {
-    fontSize: "10px",
-    fontWeight: "800",
-    letterSpacing: "2px",
-    color: "#c4b5fd",
-    marginBottom: "10px",
-  },
-
-  heroTitle: {
-    margin: 0,
-    fontSize: "36px",
-    lineHeight: "1.15",
-    letterSpacing: "-1.3px",
-  },
-
-  heroGradient: {
-    color: "#a5b4fc",
-  },
-
-  heroDescription: {
-    margin: "15px 0 0",
-    fontSize: "14px",
-    lineHeight: "1.7",
-    color: "#cbd5e1",
-  },
-
-  heroIcon: {
-    position: "absolute",
-    right: "8%",
-    top: "15px",
-    fontSize: "150px",
-    opacity: ".10",
-    transform: "rotate(-10deg)",
-  },
-
-  statsGrid: {
-    maxWidth: "1300px",
-    margin: "0 auto 24px",
-    display: "grid",
-    gridTemplateColumns:
-      "repeat(auto-fit,minmax(210px,1fr))",
-    gap: "15px",
-    padding: "0 20px",
-    boxSizing: "border-box",
-  },
-
-  statCard: {
-    background: "#fff",
-    border: "1px solid #e5e7eb",
-    borderRadius: "18px",
-    padding: "18px",
-    display: "flex",
-    gap: "14px",
-    alignItems: "center",
-    boxShadow:
-      "0 8px 25px rgba(15,23,42,.04)",
-  },
-
-  statIcon: {
-    width: "48px",
-    height: "48px",
-    borderRadius: "14px",
-    display: "flex",
-    justifyContent: "center",
-    alignItems: "center",
-    fontSize: "21px",
-  },
-
-  statTitle: {
-    fontSize: "11px",
-    color: "#64748b",
-    fontWeight: "700",
-    textTransform: "uppercase",
-  },
-
-  statValue: {
-    fontSize: "23px",
-    fontWeight: "900",
-    margin: "2px 0",
-  },
-
-  statText: {
-    fontSize: "10px",
-    color: "#94a3b8",
-  },
-
-  mainGrid: {
-    maxWidth: "1300px",
+  selectorInner: {
+    maxWidth: "1280px",
     margin: "0 auto",
-    padding: "0 20px 40px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "10px",
+  },
+  selectorLabelGroup: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: "12px",
+    flexWrap: "wrap",
+  },
+  selectorLabel: {
+    fontSize: "14px",
+    fontWeight: 700,
+    letterSpacing: "0.4px",
+    color: "#1e1b4b",
+  },
+  selectorHint: {
+    fontSize: "13px",
+    color: "#4b5563",
+    fontStyle: "italic",
+  },
+  selectorControls: {
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+    flexWrap: "wrap",
+  },
+  classDropdown: {
+    height: "38px",
+    padding: "0 12px",
+    borderRadius: "6px",
+    border: "1px solid #6b7280",
+    background: "#ffffff",
+    fontFamily: serifFont,
+    fontSize: "15px",
+    fontWeight: 700,
+    color: "#111827",
+    minWidth: "200px",
+  },
+  classQuickPills: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "8px",
+  },
+  quickClassBtn: {
+    border: "1px solid #9ca3af",
+    borderRadius: "6px",
+    padding: "6px 14px",
+    fontFamily: serifFont,
+    fontSize: "14px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  messageWrap: {
+    maxWidth: "1280px",
+    margin: "16px auto 0",
+    padding: "0 20px",
+  },
+  messageBox: {
+    padding: "10px 16px",
+    borderRadius: "6px",
+    border: "1px solid",
+    fontSize: "15px",
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  closeBtn: {
+    border: "none",
+    background: "transparent",
+    fontSize: "20px",
+    fontFamily: serifFont,
+    cursor: "pointer",
+  },
+  workspace: {
+    maxWidth: "1280px",
+    margin: "20px auto 0",
+    padding: "0 20px",
     display: "grid",
-    gridTemplateColumns:
-      "330px minmax(0,1fr)",
+    gridTemplateColumns: "320px minmax(0, 1fr)",
     gap: "20px",
-    boxSizing: "border-box",
+    alignItems: "start",
   },
-
   uploadPanel: {
-    background: "#fff",
-    border: "1px solid #e5e7eb",
-    borderRadius: "22px",
-    padding: "22px",
-    height: "fit-content",
-    boxShadow:
-      "0 10px 30px rgba(15,23,42,.05)",
+    background: "#ffffff",
+    border: "1px solid #d1d5db",
+    borderRadius: "8px",
+    padding: "20px",
   },
-
-  libraryPanel: {
-    background: "#fff",
-    border: "1px solid #e5e7eb",
-    borderRadius: "22px",
+  explorerPanel: {
+    background: "#ffffff",
+    border: "1px solid #d1d5db",
+    borderRadius: "8px",
     padding: "22px",
     minWidth: 0,
-    boxShadow:
-      "0 10px 30px rgba(15,23,42,.05)",
   },
-
-  panelHeader: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: "22px",
+  panelHead: {
+    borderBottom: "1px solid #e5e7eb",
+    paddingBottom: "10px",
+    marginBottom: "14px",
   },
-
-  libraryHeader: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: "18px",
-  },
-
-  panelKicker: {
-    color: "#6366f1",
-    fontSize: "9px",
-    fontWeight: "900",
-    letterSpacing: "1.5px",
-    marginBottom: "4px",
-  },
-
-  panelTitle: {
+  panelHeading: {
     margin: 0,
-    fontSize: "20px",
-    fontWeight: "850",
-    letterSpacing: "-.5px",
-  },
-
-  uploadIcon: {
-    width: "42px",
-    height: "42px",
-    borderRadius: "12px",
-    background: "#eef2ff",
-    color: "#4f46e5",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
     fontSize: "19px",
+    fontWeight: 700,
   },
-
+  panelDesc: {
+    margin: "4px 0 0",
+    fontSize: "13px",
+    color: "#4b5563",
+  },
   form: {
     display: "flex",
     flexDirection: "column",
-    gap: "15px",
+    gap: "12px",
   },
-
   field: {
     display: "flex",
     flexDirection: "column",
-    gap: "6px",
+    gap: "5px",
   },
-
   label: {
-    fontSize: "10px",
-    color: "#64748b",
-    fontWeight: "800",
-    letterSpacing: ".8px",
-  },
-
-  input: {
-    width: "100%",
-    height: "44px",
-    padding: "0 12px",
-    borderRadius: "11px",
-    border: "1px solid #e2e8f0",
-    background: "#f8fafc",
-    outline: "none",
     fontSize: "13px",
-    color: "#1e293b",
+    fontWeight: 700,
+  },
+  input: {
+    height: "38px",
+    padding: "0 10px",
+    borderRadius: "6px",
+    border: "1px solid #9ca3af",
+    background: "#ffffff",
+    fontFamily: serifFont,
+    fontSize: "15px",
+    color: "#111827",
+    width: "100%",
     boxSizing: "border-box",
   },
-
-  fileDrop: {
-    minHeight: "70px",
-    borderRadius: "13px",
-    border: "1.5px dashed #cbd5e1",
-    background: "#f8fafc",
+  filePicker: {
+    border: "1px dashed #6b7280",
+    borderRadius: "6px",
+    padding: "10px",
+    background: "#f9fafb",
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    cursor: "pointer",
+  },
+  filePickerText: {
+    display: "flex",
+    flexDirection: "column",
+    fontSize: "14px",
+  },
+  submitBtn: {
+    height: "38px",
+    padding: "0 16px",
+    border: "1px solid #1d4ed8",
+    borderRadius: "6px",
+    background: "#1d4ed8",
+    color: "#ffffff",
+    fontFamily: serifFont,
+    fontSize: "15px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  cancelBtn: {
+    height: "38px",
+    padding: "0 16px",
+    border: "1px solid #9ca3af",
+    borderRadius: "6px",
+    background: "#ffffff",
+    color: "#111827",
+    fontFamily: serifFont,
+    fontSize: "15px",
+    cursor: "pointer",
+  },
+  explorerHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    flexWrap: "wrap",
+    gap: "12px",
+    marginBottom: "14px",
+  },
+  navLeft: {
     display: "flex",
     alignItems: "center",
     gap: "12px",
-    padding: "10px 13px",
+  },
+  backBtn: {
+    border: "1px solid #6b7280",
+    background: "#f9fafb",
+    borderRadius: "6px",
+    padding: "6px 12px",
+    fontFamily: serifFont,
+    fontSize: "14px",
+    fontWeight: 700,
     cursor: "pointer",
-    boxSizing: "border-box",
   },
-
-  fileIcon: {
-    width: "38px",
-    height: "38px",
-    borderRadius: "10px",
-    background: "#fee2e2",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: "18px",
-  },
-
-  uploadButton: {
-    border: "none",
-    height: "46px",
-    borderRadius: "12px",
-    background:
-      "linear-gradient(135deg,#4f46e5,#7c3aed)",
-    color: "#fff",
+  breadcrumb: {
     fontSize: "13px",
-    fontWeight: "800",
+    color: "#4b5563",
+    display: "flex",
+    gap: "6px",
+    alignItems: "center",
+    marginBottom: "4px",
+  },
+  crumbLink: {
+    textDecoration: "underline",
     cursor: "pointer",
-    boxShadow:
-      "0 10px 20px rgba(79,70,229,.22)",
   },
-
-  message: {
-    padding: "10px 12px",
-    borderRadius: "10px",
-    fontSize: "12px",
-    fontWeight: "700",
+  explorerTitle: {
+    margin: 0,
+    fontSize: "22px",
+    fontWeight: 700,
   },
-
-  searchBox: {
-    height: "46px",
-    border: "1px solid #e2e8f0",
-    borderRadius: "12px",
-    background: "#f8fafc",
+  viewSwitch: {
+    display: "flex",
+    border: "1px solid #9ca3af",
+    borderRadius: "6px",
+    overflow: "hidden",
+  },
+  switchBtn: {
+    border: "none",
+    padding: "6px 12px",
+    fontFamily: serifFont,
+    fontSize: "14px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  searchRow: {
     display: "flex",
     alignItems: "center",
-    gap: "9px",
-    padding: "0 13px",
+    border: "1px solid #9ca3af",
+    borderRadius: "6px",
+    padding: "0 10px",
+    height: "38px",
+    marginBottom: "12px",
+    background: "#ffffff",
   },
-
   searchInput: {
     flex: 1,
     border: "none",
     outline: "none",
+    fontFamily: serifFont,
+    fontSize: "15px",
     background: "transparent",
-    fontSize: "13px",
-    color: "#334155",
   },
-
-  clearButton: {
-    border: "none",
-    background: "none",
-    fontSize: "20px",
-    color: "#94a3b8",
-    cursor: "pointer",
-  },
-
-  filterRow: {
+  subjectFilterBar: {
     display: "flex",
+    flexWrap: "wrap",
     gap: "7px",
-    overflowX: "auto",
-    padding: "13px 0 8px",
+    paddingBottom: "14px",
+    marginBottom: "16px",
+    borderBottom: "1px solid #e5e7eb",
   },
-
-  classFilter: {
-    border: "1px solid #e2e8f0",
-    padding: "7px 12px",
-    borderRadius: "9px",
-    whiteSpace: "nowrap",
-    cursor: "pointer",
-    fontSize: "11px",
-    fontWeight: "700",
-  },
-
-  subjectScroll: {
-    display: "flex",
-    gap: "7px",
-    overflowX: "auto",
-    paddingBottom: "13px",
-  },
-
-  subjectButton: {
-    border: "none",
-    padding: "7px 10px",
-    borderRadius: "9px",
-    whiteSpace: "nowrap",
-    cursor: "pointer",
-    fontSize: "11px",
-    fontWeight: "700",
-    display: "flex",
-    gap: "5px",
+  subjectChip: {
+    border: "1px solid #cbd5e1",
+    borderRadius: "6px",
+    padding: "5px 10px",
+    fontFamily: serifFont,
+    fontSize: "14px",
+    display: "inline-flex",
     alignItems: "center",
-  },
-
-  countBadge: {
-    fontSize: "9px",
-    background: "#fff",
-    padding: "2px 5px",
-    borderRadius: "5px",
-  },
-
-  resultBar: {
-    borderTop: "1px solid #f1f5f9",
-    padding: "13px 0",
-    display: "flex",
-    justifyContent: "space-between",
-    color: "#64748b",
-    fontSize: "11px",
-  },
-
-  resetButton: {
-    border: "none",
-    background: "none",
-    color: "#6366f1",
+    gap: "5px",
     cursor: "pointer",
-    fontWeight: "800",
   },
-
-  materialGrid: {
+  chipCount: {
+    fontSize: "12px",
+    fontWeight: 700,
+  },
+  folderGrid: {
     display: "grid",
+    gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))",
+    gap: "14px",
+  },
+  folderCard: {
+    border: "1px solid #9ca3af",
+    borderRadius: "8px",
+    background: "#fffbeb",
+    padding: "16px",
+    textAlign: "left",
+    fontFamily: serifFont,
+    cursor: "pointer",
+    display: "flex",
+    flexDirection: "column",
+    gap: "6px",
+  },
+  folderIconBig: {
+    fontSize: "28px",
+  },
+  folderCardTitle: {
+    fontSize: "17px",
+    fontWeight: 700,
+    color: "#111827",
+  },
+  folderCardMeta: {
+    fontSize: "13px",
+    color: "#4b5563",
+  },
+  filesContainer: {
+    display: "grid",
+    gap: "14px",
+  },
+  chapterCard: {
+    border: "1px solid #d1d5db",
+    borderRadius: "8px",
+    padding: "14px",
+    display: "flex",
+    flexDirection: "column",
+    justifyContent: "space-between",
     gap: "12px",
   },
-
-  materialCard: {
-    border: "1px solid #e5e7eb",
-    borderRadius: "16px",
-    padding: "15px",
-    background: "#fff",
-    transition: "all .25s ease",
-  },
-
-  materialTop: {
+  chapterCardHeader: {
     display: "flex",
     justifyContent: "space-between",
+    alignItems: "flex-start",
+  },
+  chapterTitleWrap: {
+    display: "flex",
+    alignItems: "flex-start",
+    gap: "10px",
+  },
+  chapterIcon: {
+    fontSize: "22px",
+    lineHeight: 1.2,
+  },
+  chapterTitle: {
+    margin: "0 0 6px",
+    fontSize: "16px",
+    fontWeight: 700,
+    lineHeight: 1.3,
+  },
+  metaBadges: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: "6px",
     alignItems: "center",
   },
-
-  pdfIcon: {
-    width: "42px",
-    height: "42px",
-    borderRadius: "12px",
-    background: "#fff1f2",
+  miniFolderTag: {
+    border: "1px solid #cbd5e1",
+    background: "#f8fafc",
+    borderRadius: "4px",
+    padding: "2px 8px",
+    fontFamily: serifFont,
+    fontSize: "12px",
+    cursor: "pointer",
+  },
+  miniSubjectTag: {
+    border: "1px solid #bfdbfe",
+    background: "#eff6ff",
+    color: "#1e40af",
+    borderRadius: "4px",
+    padding: "2px 8px",
+    fontFamily: serifFont,
+    fontSize: "12px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  multiTag: {
+    background: "#dbeafe",
+    color: "#1e3a8a",
+    border: "1px solid #93c5fd",
+    borderRadius: "4px",
+    padding: "2px 8px",
+    fontSize: "12px",
+    fontWeight: 700,
+  },
+  renameAllBtn: {
+    border: "1px solid #6366f1",
+    background: "#eef2ff",
+    color: "#3730a3",
+    borderRadius: "4px",
+    padding: "2px 8px",
+    fontFamily: serifFont,
+    fontSize: "12px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  pdfStack: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    paddingTop: "8px",
+    borderTop: "1px solid #e5e7eb",
+  },
+  pdfRow: {
+    border: "1px solid #e5e7eb",
+    borderRadius: "6px",
+    padding: "8px 10px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    flexWrap: "wrap",
+  },
+  pdfRowInfo: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    minWidth: 0,
+  },
+  pdfDocIcon: {
+    fontSize: "15px",
+  },
+  pdfTitleCol: {
+    display: "flex",
+    flexDirection: "column",
+  },
+  pdfPartLabel: {
+    fontSize: "14px",
+    fontWeight: 700,
+    color: "#1f2937",
+  },
+  originalVariantText: {
+    fontSize: "12px",
+    color: "#4b5563",
+    fontStyle: "italic",
+  },
+  actionGroup: {
+    display: "flex",
+    gap: "5px",
+    flexWrap: "wrap",
+  },
+  btnView: {
+    textDecoration: "none",
+    border: "1px solid #2563eb",
+    background: "#eff6ff",
+    color: "#1d4ed8",
+    borderRadius: "5px",
+    padding: "4px 9px",
+    fontSize: "13px",
+    fontWeight: 700,
+  },
+  btnDownload: {
+    textDecoration: "none",
+    border: "1px solid #059669",
+    background: "#ecfdf5",
+    color: "#047857",
+    borderRadius: "5px",
+    padding: "4px 9px",
+    fontSize: "13px",
+    fontWeight: 700,
+  },
+  btnEdit: {
+    border: "1px solid #d97706",
+    background: "#fffbeb",
+    color: "#b45309",
+    borderRadius: "5px",
+    padding: "4px 9px",
+    fontFamily: serifFont,
+    fontSize: "13px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  btnDelete: {
+    border: "1px solid #dc2626",
+    background: "#fef2f2",
+    color: "#b91c1c",
+    borderRadius: "5px",
+    padding: "4px 9px",
+    fontFamily: serifFont,
+    fontSize: "13px",
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  emptyState: {
+    padding: "40px 20px",
+    textAlign: "center",
+    border: "1px dashed #9ca3af",
+    borderRadius: "8px",
+    fontSize: "16px",
+    color: "#4b5563",
+  },
+  modalOverlay: {
+    position: "fixed",
+    inset: 0,
+    background: "rgba(0, 0, 0, 0.45)",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    fontSize: "20px",
+    padding: "16px",
+    zIndex: 50,
   },
-
-  subjectPill: {
-    background: "#f1f5f9",
-    color: "#475569",
-    padding: "5px 8px",
-    borderRadius: "7px",
-    fontSize: "9px",
-    fontWeight: "800",
+  modalBox: {
+    width: "100%",
+    maxWidth: "460px",
+    background: "#ffffff",
+    border: "1px solid #9ca3af",
+    borderRadius: "8px",
+    padding: "20px",
   },
-
-  materialBody: {
-    padding: "15px 0",
-    minHeight: "75px",
+  modalTop: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: "12px",
+    paddingBottom: "8px",
+    borderBottom: "1px solid #e5e7eb",
+  },
+  modalHeading: {
+    margin: 0,
+    fontSize: "19px",
+    fontWeight: 700,
+  },
+  row2: {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    gap: "10px",
+  },
+  fileInput: {
+    fontFamily: serifFont,
+    fontSize: "14px",
+  },
+  modalFooter: {
+    display: "flex",
+    justifyContent: "flex-end",
+    gap: "10px",
+    marginTop: "6px",
   },
 };
 
