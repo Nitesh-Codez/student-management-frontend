@@ -15,54 +15,210 @@ import {
   FaGraduationCap,
   FaInfoCircle,
   FaExclamationTriangle,
-  FaChartLine
+  FaChartLine,
+  FaBookOpen
 } from "react-icons/fa";
 
 /* =========================================================
-   SIMPLE ENGLISH QUESTIONS (At least 2 lines each)
+   20-QUESTION BANK (5 COMMON + 15 SUBJECT-RELATED)
+   - Uses previous month name (monthName) & subjectName
+   - Covers study explanation, teaching speed & experience
+   - Randomly picks 10 questions per feedback session
 ========================================================= */
-const createQuestions = (subjectName) => [
-  {
-    question: `Does the teacher explain ${subjectName} topics clearly so that you can understand easily?`,
-    options: ["Very Clearly", "Good Explanation", "Hard to Understand", "Not Clear At All"],
+const createQuestionBank = (subjectName, monthName) => {
+  const commonQuestions = [
+    {
+      id: "c1",
+      category: "Common",
+      question: `In ${monthName}, was your attendance marked regularly and accurately during ${subjectName} classes based on your actual classroom experience?`,
+    },
+    {
+      id: "c2",
+      category: "Common",
+      question: `During ${monthName}, how well was classroom discipline and focused study environment maintained in ${subjectName} lectures?`,
+    },
+    {
+      id: "c3",
+      category: "Common",
+      question: `In ${monthName}, did the teacher start and end ${subjectName} classes on time so your regular study schedule stayed on track?`,
+    },
+    {
+      id: "c4",
+      category: "Common",
+      question: `Throughout ${monthName}, how approachable and helpful was the teacher when you raised doubts or questions in ${subjectName}?`,
+    },
+    {
+      id: "c5",
+      category: "Common",
+      question: `Looking at your ${monthName} experience, how consistent was the teacher's overall commitment in ${subjectName} classes?`,
+    },
+  ];
+
+  const subjectQuestions = [
+    {
+      id: "s1",
+      category: "Study Explanation",
+      question: `In ${monthName}, how clearly did the teacher give the study explanation of ${subjectName} topics so you could understand them easily?`,
+    },
+    {
+      id: "s2",
+      category: "Teaching Speed",
+      question: `During ${monthName}, was the speed of teaching in ${subjectName} well-paced—neither rushed through hard parts nor too slow?`,
+    },
+    {
+      id: "s3",
+      category: "Study Explanation",
+      question: `In ${monthName}, when a ${subjectName} concept felt difficult during study explanation, did the teacher break it down into simpler steps?`,
+    },
+    {
+      id: "s4",
+      category: "Teaching Speed",
+      question: `In ${monthName}, did the speed of syllabus coverage in ${subjectName} match your pace of understanding and taking notes?`,
+    },
+    {
+      id: "s5",
+      category: "Study Explanation",
+      question: `Throughout ${monthName}, how well did the study explanation of ${subjectName} connect concepts with clear examples?`,
+    },
+    {
+      id: "s6",
+      category: "Teaching Speed",
+      question: `During ${monthName}, did the teacher adjust the speed of ${subjectName} explanation when topics needed extra attention?`,
+    },
+    {
+      id: "s7",
+      category: "Study Explanation",
+      question: `In ${monthName}, how clear and structured was the study explanation of key rules, definitions, or methods in ${subjectName}?`,
+    },
+    {
+      id: "s8",
+      category: "Teaching Speed",
+      question: `In ${monthName}, how well balanced was the speed of ${subjectName} classes between teaching new topics and revising earlier ones?`,
+    },
+    {
+      id: "s9",
+      category: "Study Explanation",
+      question: `During ${monthName}, after the study explanation of a ${subjectName} topic, could you solve basic practice questions with confidence?`,
+    },
+    {
+      id: "s10",
+      category: "Teaching Speed",
+      question: `In ${monthName}, did the speed of teaching in ${subjectName} leave enough room for clearing doubts before moving ahead?`,
+    },
+    {
+      id: "s11",
+      category: "Study Explanation",
+      question: `Throughout ${monthName}, how useful were the study explanations and notes shared for revising ${subjectName}?`,
+    },
+    {
+      id: "s12",
+      category: "Teaching Speed",
+      question: `In ${monthName}, how comfortable was the speed of ${subjectName} sessions while working through examples and exercises?`,
+    },
+    {
+      id: "s13",
+      category: "Study Explanation",
+      question: `During ${monthName}, did the study explanation of ${subjectName} point out common mistakes to avoid in tests or exams?`,
+    },
+    {
+      id: "s14",
+      category: "Teaching Speed",
+      question: `In ${monthName}, how steady and natural was the speed of ${subjectName} teaching across the month without sudden jumps?`,
+    },
+    {
+      id: "s15",
+      category: "Study Explanation",
+      question: `Overall in ${monthName}, how effective was the study explanation and teaching speed together in ${subjectName}?`,
+    },
+  ];
+
+  return [...commonQuestions, ...subjectQuestions];
+};
+
+const pickRandomTenQuestions = (subjectName, monthName) => {
+  const bank = createQuestionBank(subjectName, monthName);
+  const shuffled = [...bank];
+
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+
+  return shuffled.slice(0, 10);
+};
+
+/* =========================================================
+   PREVIOUS MONTH TARGET HELPER
+   Resets on the 1st of every month to target the previous
+   month (e.g., Dec 1 -> November).
+========================================================= */
+const getPreviousMonthTarget = (now = new Date()) => {
+  const months = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"
+  ];
+
+  let monthIndex = now.getMonth() - 1;
+  let year = now.getFullYear();
+
+  if (monthIndex < 0) {
+    monthIndex = 11;
+    year -= 1;
+  }
+
+  return {
+    monthName: months[monthIndex],
+    num: monthIndex + 1,
+    year,
+  };
+};
+
+/* =========================================================
+   SCORE FILL PALETTE (1 Red, 2 Halka Orange, 3 Blue Violet,
+   4 Yellow, 5 Green) WITH POOR TO EXCELLENT LABELS
+========================================================= */
+const SCORE_CONFIG = {
+  1: {
+    label: "Poor",
+    fillBg: "#DC2626",
+    border: "#B91C1C",
+    text: "#FFFFFF",
+    badgeBg: "#FEF2F2",
+    badgeText: "#DC2626",
   },
-  {
-    question: `Is your attendance marked regularly and on time during ${subjectName} classes?`,
-    options: ["Always On Time", "Usually On Time", "Sometimes Late", "Never Marked On Time"],
+  2: {
+    label: "Below Average",
+    fillBg: "#FDBA74",
+    border: "#FB923C",
+    text: "#431407",
+    badgeBg: "#FFF7ED",
+    badgeText: "#C2410C",
   },
-  {
-    question: `Are tests, quizzes, and homework for ${subjectName} given and checked on time?`,
-    options: ["Always On Time", "Mostly On Time", "Often Late", "Rarely Conducted"],
+  3: {
+    label: "Average",
+    fillBg: "#8B5CF6",
+    border: "#7C3AED",
+    text: "#FFFFFF",
+    badgeBg: "#F5F3FF",
+    badgeText: "#6D28D9",
   },
-  {
-    question: `How is the speed of teaching and syllabus coverage for ${subjectName}?`,
-    options: ["Perfect Speed", "Good Speed", "Too Fast for Me", "Too Slow"],
+  4: {
+    label: "Good",
+    fillBg: "#FACC15",
+    border: "#EAB308",
+    text: "#422006",
+    badgeBg: "#FEFCE8",
+    badgeText: "#A16207",
   },
-  {
-    question: `Does the teacher clear your doubts and answer your questions in ${subjectName} class?`,
-    options: ["Always Cleared", "Mostly Cleared", "Sometimes Ignored", "Never Answered"],
+  5: {
+    label: "Excellent",
+    fillBg: "#22C55E",
+    border: "#16A34A",
+    text: "#FFFFFF",
+    badgeBg: "#F0FDF4",
+    badgeText: "#15803D",
   },
-  {
-    question: `How is the discipline and environment in the classroom during ${subjectName} lectures?`,
-    options: ["Very Good", "Good", "Average", "Needs Improvement"],
-  },
-  {
-    question: `How helpful and complete are the study notes and practice materials provided for ${subjectName}?`,
-    options: ["Very Helpful", "Good Notes", "Average Quality", "Poor or No Notes"],
-  },
-  {
-    question: `Does the teacher start and end the ${subjectName} class on time?`,
-    options: ["Always On Time", "Usually On Time", "Often Late", "Always Late"],
-  },
-  {
-    question: `How do you feel about the amount of homework and practice work given for ${subjectName}?`,
-    options: ["Perfect Amount", "Easy to Complete", "A Bit Too Much", "Too Much Homework"],
-  },
-  {
-    question: `Overall, how happy and satisfied are you with the teaching in ${subjectName}?`,
-    options: ["Very Happy", "Satisfied", "Neutral", "Not Satisfied"],
-  },
-];
+};
 
 export default function StudentFeedback({ studentId: propStudentId }) {
   /* READ USER, CLASS & SESSION FROM LOCALSTORAGE */
@@ -75,6 +231,7 @@ export default function StudentFeedback({ studentId: propStudentId }) {
   }
 
   const studentId = propStudentId || localUser?.id || localUser?.student_id;
+  const studentName = localUser?.name || localUser?.fullName || "Student";
   const studentClass =
     localUser?.studentClass ||
     localUser?.className ||
@@ -96,9 +253,10 @@ export default function StudentFeedback({ studentId: propStudentId }) {
   /* STATES */
   const [subjectsList, setSubjectsList] = useState([]);
   const [selectedSubject, setSelectedSubject] = useState(null);
+  const [activeQuestions, setActiveQuestions] = useState([]);
 
   const [currentStep, setCurrentStep] = useState(0);
-  const [mcqAnswers, setMcqAnswers] = useState(Array(10).fill(null));
+  const [scores, setScores] = useState(Array(10).fill(null));
   const [suggestion, setSuggestion] = useState("");
   const [problem, setProblem] = useState("");
   const [rating, setRating] = useState(0);
@@ -108,47 +266,26 @@ export default function StudentFeedback({ studentId: propStudentId }) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const [targetDate, setTargetDate] = useState({
-    monthName: "",
-    num: 0,
-    year: 0,
-  });
+  const [targetDate, setTargetDate] = useState(() => getPreviousMonthTarget(new Date()));
 
-  /* FETCH CLASS SUBJECTS & SUBMITTED STATUS */
+  /* FETCH CLASS SUBJECTS & SUBMITTED STATUS FOR PREVIOUS MONTH */
   useEffect(() => {
     const fetchData = async () => {
-      const months = [
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December"
-      ];
-
-      const date = new Date();
-      let monthIndex = date.getMonth();
-      let year = date.getFullYear();
-      const day = date.getDate();
-
-      // OPEN NEXT MONTH'S FEEDBACK 2 DAYS BEFORE (28th onwards)
-      if (day >= 28) {
-        monthIndex += 1;
-        if (monthIndex > 11) {
-          monthIndex = 0;
-          year += 1;
-        }
-      }
-
-      setTargetDate({
-        monthName: months[monthIndex],
-        num: monthIndex + 1,
-        year: year,
-      });
+      const prevMonthTarget = getPreviousMonthTarget(new Date());
+      setTargetDate(prevMonthTarget);
 
       try {
         setLoading(true);
         setErrorMessage("");
+        setSelectedSubject(null);
+        setActiveQuestions([]);
+        setSubmitted(false);
 
         const [listRes, feedbackRes] = await Promise.all([
           api.get(`/api/feedback/class-sub-teacher/${studentClass}`),
-          api.get(`/api/feedback/student/${studentId}?month=${monthIndex + 1}&year=${year}`)
+          api.get(
+            `/api/feedback/student/${studentId}?month=${prevMonthTarget.num}&year=${prevMonthTarget.year}`
+          ),
         ]);
 
         const completedKeys = new Set(
@@ -158,24 +295,32 @@ export default function StudentFeedback({ studentId: propStudentId }) {
         );
 
         let rawTeachers = listRes.data?.teachers || listRes.data || [];
-/* STREAM FILTERING FOR 12TH CLASS */
+
+        /* STREAM FILTERING FOR 12TH CLASS */
         const is12th = String(studentClass).toLowerCase().includes("12");
         if (is12th && studentStream) {
           const streamSubjects = studentStream
             .split(",")
-            .map((s) => s.trim().toLowerCase());
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean);
 
           rawTeachers = rawTeachers.filter((item) => {
-            const subjName = (item.subjectName || item.subject_name || item.subject || "").trim().toLowerCase();
-            
-            // 1. English Communication is compulsory for ALL 12th students
-            const isEnglishComm = subjName.includes("communication") || subjName === "english communication";
+            const subjName = (
+              item.subjectName ||
+              item.subject_name ||
+              item.subject ||
+              ""
+            )
+              .trim()
+              .toLowerCase();
 
-            // 2. Other subjects match strictly with the student's registered stream
-            const matchesStream = streamSubjects.some((s) => {
-              // Exact match or contains stream term
-              return subjName === s || (s.length > 2 && subjName.includes(s));
-            });
+            const isEnglishComm =
+              subjName.includes("communication") ||
+              subjName === "english communication";
+
+            const matchesStream = streamSubjects.some(
+              (s) => subjName === s || (s.length > 2 && subjName.includes(s))
+            );
 
             return isEnglishComm || matchesStream;
           });
@@ -184,7 +329,8 @@ export default function StudentFeedback({ studentId: propStudentId }) {
         const mappedTeachers = rawTeachers.map((item, idx) => {
           const teacherId = item.teacherId ?? item.teacher_id ?? item.id;
           const teacherName = item.teacherName || item.name || "Assigned Faculty";
-          const subjectName = item.subjectName || item.subject_name || item.subject;
+          const subjectName =
+            item.subjectName || item.subject_name || item.subject;
           const key = `${subjectName}_${teacherId}`;
 
           return {
@@ -208,14 +354,21 @@ export default function StudentFeedback({ studentId: propStudentId }) {
 
     if (studentClass && studentId) {
       fetchData();
+    } else {
+      setLoading(false);
     }
   }, [studentClass, studentId, studentStream]);
 
-  /* START FORM */
+  /* START FORM WITH RANDOM 10 OUT OF 20 QUESTIONS */
   const handleStartFeedback = (subjectItem) => {
+    const randomTen = pickRandomTenQuestions(
+      subjectItem.subjectName,
+      targetDate.monthName
+    );
     setSelectedSubject(subjectItem);
+    setActiveQuestions(randomTen);
     setCurrentStep(0);
-    setMcqAnswers(Array(10).fill(null));
+    setScores(Array(10).fill(null));
     setSuggestion("");
     setProblem("");
     setRating(0);
@@ -223,53 +376,45 @@ export default function StudentFeedback({ studentId: propStudentId }) {
     setErrorMessage("");
   };
 
-  /* SELECT OPTION */
-  const handleOptionSelect = (index) => {
-    const updated = [...mcqAnswers];
-    updated[currentStep] = index + 1;
-    setMcqAnswers(updated);
+  /* SELECT 1-5 SCORE */
+  const handleScoreSelect = (scoreValue) => {
+    const updated = [...scores];
+    updated[currentStep] = scoreValue;
+    setScores(updated);
 
-    if (currentStep < 9) {
-      setTimeout(() => {
+    setTimeout(() => {
+      if (currentStep < 9) {
         setCurrentStep((prev) => prev + 1);
-      }, 200);
-    } else {
-      setTimeout(() => {
+      } else {
         setCurrentStep(10);
-      }, 200);
-    }
+      }
+    }, 220);
   };
 
-  /* LIVE CALCULATED PERCENTAGE PREVIEW */
-  const currentTotalScore = mcqAnswers.reduce(
-    (sum, ans) => sum + (ans !== null ? 4 - ans : 0),
-    0
-  );
-  const answeredCount = mcqAnswers.filter((ans) => ans !== null).length;
-  const livePercentage = answeredCount > 0 ? Number(((currentTotalScore / (answeredCount * 3)) * 100).toFixed(1)) : 0;
+  /* LIVE PERCENTAGE PREVIEW */
+  const answeredCount = scores.filter((s) => s !== null).length;
+  const currentPoints = scores.reduce((sum, s) => sum + (s !== null ? s : 0), 0);
+  const livePercentage =
+    answeredCount > 0
+      ? Number(((currentPoints / (answeredCount * 5)) * 100).toFixed(1))
+      : 0;
 
   /* SUBMIT FEEDBACK */
   const handleSubmit = async () => {
-    const unansweredIndex = mcqAnswers.findIndex((ans) => ans === null);
+    const unansweredIndex = scores.findIndex((s) => s === null);
     if (unansweredIndex !== -1) {
-      setErrorMessage(`Please answer Question ${unansweredIndex + 1} before submitting.`);
+      setErrorMessage(`Please select a score for Question ${unansweredIndex + 1} before submitting.`);
       setCurrentStep(unansweredIndex);
       return;
     }
 
     if (rating === 0 || !selectedSubject) {
-      setErrorMessage("Please select a star rating before submitting.");
+      setErrorMessage("Please select an overall star rating before submitting.");
       return;
     }
 
-    const totalScore = mcqAnswers.reduce(
-      (sum, ans) => sum + (4 - ans),
-      0
-    );
-
-    const percentage = Number(
-      ((totalScore / 30) * 100).toFixed(2)
-    );
+    const totalPoints = scores.reduce((sum, s) => sum + s, 0);
+    const percentage = Number(((totalPoints / 50) * 100).toFixed(2));
 
     try {
       setSubmitting(true);
@@ -311,18 +456,17 @@ export default function StudentFeedback({ studentId: propStudentId }) {
       <div style={loadingPage}>
         <div style={loadingCard}>
           <div style={loadingSpinner} />
-          <h3 style={{ margin: "14px 0 6px", fontSize: "15px", color: "#1E293B" }}>
+          <h3 style={{ margin: "14px 0 6px", fontSize: "15px", color: "#0F172A" }}>
             Loading Feedback Portal...
           </h3>
           <p style={{ margin: 0, fontSize: "12px", color: "#64748B" }}>
-            Fetching subjects for Class {studentClass} ({currentSession})
+            Preparing {targetDate.monthName} {targetDate.year} feedback for Class {studentClass}
           </p>
         </div>
       </div>
     );
   }
 
-  const activeQuestions = selectedSubject ? createQuestions(selectedSubject.subjectName) : [];
   const progress = currentStep < 10 ? (answeredCount / 10) * 100 : 100;
 
   return (
@@ -335,12 +479,14 @@ export default function StudentFeedback({ studentId: propStudentId }) {
           </div>
           <div>
             <h1 style={mainTitle}>Monthly Academic Feedback</h1>
-            <p style={subTitle}>Class {studentClass} | Session {currentSession}</p>
+            <p style={subTitle}>
+              {studentName} • Class {studentClass} • Session {currentSession}
+            </p>
           </div>
         </div>
 
         <div style={monthPill}>
-          <span style={monthLabel}>Feedback Month</span>
+          <span style={monthLabel}>Previous Month</span>
           <strong style={monthValue}>
             {targetDate.monthName} {targetDate.year}
           </strong>
@@ -362,14 +508,14 @@ export default function StudentFeedback({ studentId: propStudentId }) {
             /* SUBJECT LIST VIEW */
             <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
               <div style={noticeBanner}>
-                <FaInfoCircle style={{ fontSize: "16px", color: "#3B82F6", flexShrink: 0 }} />
+                <FaInfoCircle style={{ fontSize: "16px", color: "#1E3A8A", flexShrink: 0 }} />
                 <span>
-                  Please complete monthly evaluations for all assigned subjects and faculties in Class {studentClass}.
+                  Based on {targetDate.monthName} experience, answer honestly and provide suitable feedback.
                 </span>
               </div>
 
               {subjectsList.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "40px", color: "#64748B" }}>
+                <div style={emptyCard}>
                   No assigned subjects or teachers found for Class {studentClass}.
                 </div>
               ) : (
@@ -378,7 +524,6 @@ export default function StudentFeedback({ studentId: propStudentId }) {
                     <div style={cardAccentStrip} />
 
                     <div style={cardContent}>
-                      {/* TEACHER PHOTO */}
                       <div style={avatarBox}>
                         {item.teacherPhoto || item.photo ? (
                           <img
@@ -387,34 +532,39 @@ export default function StudentFeedback({ studentId: propStudentId }) {
                             style={teacherPhotoImg}
                           />
                         ) : (
-                          <FaUserTie style={{ fontSize: "22px", color: "#94A3B8" }} />
+                          <FaUserTie style={{ fontSize: "22px", color: "#64748B" }} />
                         )}
                       </div>
 
-                      {/* DETAILS & SUBMIT BUTTON */}
                       <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "6px" }}>
-                        <div>
-                          <span style={subjectTag}>{item.subjectName}</span>
-                          <h3 style={teacherNameText}>{item.subjectName}</h3>
-                          
-                          <span style={facultySubText}>
-                            Faculty: <strong>{item.teacherName} [ID: {item.teacherId}]</strong>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <span style={subjectTag}>
+                            <FaBookOpen style={{ fontSize: "9px", marginRight: "4px" }} />
+                            {item.subjectName}
                           </span>
+                          <span style={monthChip}>{targetDate.monthName}</span>
                         </div>
 
-                        <div style={{ marginTop: "6px" }}>
+                        <h3 style={teacherNameText}>{item.subjectName}</h3>
+
+                        <span style={facultySubText}>
+                          Faculty: <strong>{item.teacherName}</strong> [ID: {item.teacherId}]
+                        </span>
+
+                        <div style={{ marginTop: "8px" }}>
                           {item.isCompleted ? (
                             <div style={doneBadge}>
-                              <FaCheckCircle style={{ fontSize: "15px" }} />
-                              <span>Done Feedback</span>
+                              <FaCheckCircle style={{ fontSize: "14px" }} />
+                              <span>Completed for {targetDate.monthName}</span>
                             </div>
                           ) : (
                             <button
+                              type="button"
                               onClick={() => handleStartFeedback(item)}
-                              style={submitFeedbackBtn}
+                              style={giveFeedbackBtn}
                             >
-                              <FaCommentDots style={{ fontSize: "12px" }} />
-                              <span>Submit Feedback</span>
+                              <FaCommentDots style={{ fontSize: "11.5px" }} />
+                              <span>Give Feedback</span>
                             </button>
                           )}
                         </div>
@@ -428,6 +578,7 @@ export default function StudentFeedback({ studentId: propStudentId }) {
             /* QUESTION FORM SLIDER */
             <div>
               <button
+                type="button"
                 onClick={() => setSelectedSubject(null)}
                 style={backToListBtn}
               >
@@ -442,12 +593,14 @@ export default function StudentFeedback({ studentId: propStudentId }) {
                     style={activeTeacherAvatar}
                   />
                 ) : (
-                  <div style={{ ...activeTeacherAvatar, display: "flex", alignItems: "center", justifyContent: "center", background: "#E2E8F0" }}>
-                    <FaUserTie style={{ color: "#64748B" }} />
+                  <div style={activeTeacherPlaceholder}>
+                    <FaUserTie style={{ color: "#475569" }} />
                   </div>
                 )}
                 <div>
-                  <span style={activeSubTag}>{selectedSubject.subjectName}</span>
+                  <span style={activeSubTag}>
+                    {selectedSubject.subjectName} • {targetDate.monthName} {targetDate.year}
+                  </span>
                   <h3 style={activeSubTeacher}>
                     {selectedSubject.teacherName} [ID: {selectedSubject.teacherId}]
                   </h3>
@@ -465,38 +618,44 @@ export default function StudentFeedback({ studentId: propStudentId }) {
                     <div style={successIcon}>
                       <FaCheckCircle />
                     </div>
-                    <h1 style={successTitle}>Feedback Recorded</h1>
+                    <h2 style={successTitle}>Feedback Recorded</h2>
                     <p style={successText}>
-                      Thank you! Your feedback for <strong>{selectedSubject.subjectName}</strong> ({selectedSubject.teacherName} [ID: {selectedSubject.teacherId}]) has been submitted successfully.
+                      Your <strong>{targetDate.monthName} {targetDate.year}</strong> feedback for{" "}
+                      <strong>{selectedSubject.subjectName}</strong> ({selectedSubject.teacherName}) has been saved.
                     </p>
                     <button
+                      type="button"
                       onClick={() => setSelectedSubject(null)}
                       style={compactPrimaryBtn}
                     >
-                      Return to Courses
+                      Return to Subjects
                     </button>
                   </motion.div>
                 ) : currentStep < 10 ? (
-                  /* MCQ STEPPER */
+                  /* VERTICAL RIGHT-INDENTED SCORE FILL STEPPER */
                   <motion.div
                     key={currentStep}
-                    initial={{ opacity: 0, x: 20 }}
+                    initial={{ opacity: 0, x: 18 }}
                     animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -20 }}
+                    exit={{ opacity: 0, x: -18 }}
                     transition={{ duration: 0.2 }}
                   >
                     <div style={questionTop}>
                       <div>
-                        <span style={smallLabel}>QUESTION</span>
+                        <span style={smallLabel}>
+                          QUESTION • {activeQuestions[currentStep]?.category?.toUpperCase()}
+                        </span>
                         <strong style={questionNumber}>
-                          {currentStep + 1} <span style={{ fontSize: "13px", color: "#94A3B8" }}>/ 10</span>
+                          {currentStep + 1}{" "}
+                          <span style={{ fontSize: "13px", color: "#94A3B8" }}>/ 10</span>
                         </strong>
                       </div>
+
                       <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                        <span style={answeredText}>{answeredCount}/10 completed</span>
+                        <span style={answeredText}>{answeredCount}/10 answered</span>
                         {answeredCount > 0 && (
                           <span style={liveScoreBadge(livePercentage)}>
-                            <FaChartLine style={{ fontSize: "10px" }} /> {livePercentage}% Score
+                            <FaChartLine style={{ fontSize: "10px" }} /> {livePercentage}%
                           </span>
                         )}
                       </div>
@@ -505,38 +664,55 @@ export default function StudentFeedback({ studentId: propStudentId }) {
                     <div style={progressTrack}>
                       <motion.div
                         animate={{ width: `${progress}%` }}
-                        transition={{ duration: 0.3 }}
+                        transition={{ duration: 0.25 }}
                         style={progressFill(livePercentage)}
                       />
                     </div>
 
                     <div style={questionCard}>
-                      <div style={questionIcon}>
-                        <FaRegSmile />
+                      <div style={questionCardTopRow}>
+                        <div style={questionIcon}>
+                          <FaRegSmile />
+                        </div>
+                        <span style={monthContextPill}>
+                          {targetDate.monthName} Experience
+                        </span>
                       </div>
-                      
+
                       <h2 style={boldQuestionText}>
                         {activeQuestions[currentStep]?.question}
                       </h2>
-                      
-                      <p style={chooseText}>Select your response below (Option A is best, Option D needs improvement):</p>
 
-                      <div style={tabularOptionsGrid}>
-                        {activeQuestions[currentStep]?.options.map((option, index) => {
-                          const active = mcqAnswers[currentStep] === index + 1;
+                      <p style={scaleHintText}>
+                        Based on {targetDate.monthName} experience, answer honestly and provide suitable feedback.
+                      </p>
+
+                      {/* VERTICAL STACK, SLIGHTLY SHIFTED RIGHT */}
+                      <div style={verticalScoreStack}>
+                        {[1, 2, 3, 4, 5].map((num, idx) => {
+                          const isFilled = scores[currentStep] === num;
+                          const cfg = SCORE_CONFIG[num];
                           return (
                             <motion.button
-                              key={index}
-                              whileHover={{ y: -1 }}
+                              key={num}
+                              type="button"
+                              whileHover={{ x: 4 }}
                               whileTap={{ scale: 0.99 }}
-                              onClick={() => handleOptionSelect(index)}
-                              style={tableRowOptionBtn(active, index)}
+                              onClick={() => handleScoreSelect(num)}
+                              style={verticalScoreBtn(isFilled, cfg, idx)}
                             >
-                              <span style={optCircle(active, index)}>
-                                {String.fromCharCode(65 + index)}
+                              <span style={scoreCircle(isFilled, cfg)}>{num}</span>
+                              <span style={{ flex: 1, fontWeight: "700", fontSize: "13.5px" }}>
+                                {cfg.label}
                               </span>
-                              <span style={{ flex: 1, fontWeight: "600", fontSize: "13px" }}>{option}</span>
-                              {active && <FaCheckCircle style={{ color: index === 0 ? "#059669" : index === 1 ? "#3B82F6" : index === 2 ? "#D97706" : "#DC2626", fontSize: "14px" }} />}
+                              {isFilled && (
+                                <FaCheckCircle
+                                  style={{
+                                    fontSize: "15px",
+                                    color: cfg.text,
+                                  }}
+                                />
+                              )}
                             </motion.button>
                           );
                         })}
@@ -555,8 +731,10 @@ export default function StudentFeedback({ studentId: propStudentId }) {
                         <FaClipboardList />
                       </div>
                       <div>
-                        <h2 style={finalTitle}>Final Thoughts</h2>
-                        <p style={finalSubTitle}>Share feedback for {selectedSubject.subjectName}</p>
+                        <h2 style={finalTitle}>Final Remarks ({targetDate.monthName})</h2>
+                        <p style={finalSubTitle}>
+                          Based on {targetDate.monthName} experience, answer honestly and provide suitable feedback.
+                        </p>
                       </div>
                     </div>
 
@@ -565,50 +743,63 @@ export default function StudentFeedback({ studentId: propStudentId }) {
                       <textarea
                         value={suggestion}
                         onChange={(e) => setSuggestion(e.target.value)}
-                        placeholder={`What could be improved in ${selectedSubject.subjectName} teaching or coursework?`}
+                        placeholder={`Suggestions for ${selectedSubject.subjectName} explanation, speed, or study support in ${targetDate.monthName}...`}
                         style={inputStyle}
                       />
                     </div>
 
                     <div style={fieldGroup}>
-                      <label style={labelStyle}>ISSUES / PROBLEMS FACED (IF ANY)</label>
+                      <label style={labelStyle}>PROBLEMS / DIFFICULTIES FACED (IF ANY)</label>
                       <textarea
                         value={problem}
                         onChange={(e) => setProblem(e.target.value)}
-                        placeholder={`Mention any difficulties faced during ${selectedSubject.subjectName} classes...`}
+                        placeholder={`Any difficulty faced in ${selectedSubject.subjectName} during ${targetDate.monthName}...`}
                         style={inputStyle}
                       />
                     </div>
 
                     <div style={ratingSection}>
-                      <h3 style={ratingTitle}>Overall Subject & Teacher Rating</h3>
-                      <p style={ratingSub}>Tap a star to rate your overall experience for {selectedSubject.subjectName}</p>
+                      <h3 style={ratingTitle}>Overall Star Rating</h3>
+                      <p style={ratingSub}>
+                        Select 1 to 5 stars for {selectedSubject.subjectName} in {targetDate.monthName}
+                      </p>
                       <div style={starsContainer}>
                         {[1, 2, 3, 4, 5].map((star) => (
                           <motion.button
                             key={star}
+                            type="button"
                             whileHover={{ scale: 1.15 }}
                             whileTap={{ scale: 0.9 }}
                             onClick={() => setRating(star)}
                             style={starButton}
-                            type="button"
                           >
-                            <FaStar style={{ color: star <= rating ? "#F59E0B" : "#CBD5E1" }} />
+                            <FaStar
+                              style={{ color: star <= rating ? "#F59E0B" : "#CBD5E1" }}
+                            />
                           </motion.button>
                         ))}
                       </div>
                     </div>
 
                     <button
+                      type="button"
                       onClick={handleSubmit}
                       disabled={rating === 0 || submitting || answeredCount < 10}
                       style={{
                         ...compactPrimaryBtn,
-                        opacity: rating === 0 || submitting || answeredCount < 10 ? 0.5 : 1,
-                        cursor: rating === 0 || submitting || answeredCount < 10 ? "not-allowed" : "pointer",
+                        width: "100%",
+                        justifyContent: "center",
+                        marginTop: "14px",
+                        opacity:
+                          rating === 0 || submitting || answeredCount < 10 ? 0.5 : 1,
+                        cursor:
+                          rating === 0 || submitting || answeredCount < 10
+                            ? "not-allowed"
+                            : "pointer",
                       }}
                     >
-                      <FaPaperPlane style={{ fontSize: "12px" }} /> {submitting ? "Submitting..." : "Submit Feedback"}
+                      <FaPaperPlane style={{ fontSize: "12px" }} />
+                      <span>{submitting ? "Submitting..." : "Submit Feedback"}</span>
                     </button>
                   </motion.div>
                 )}
@@ -622,6 +813,7 @@ export default function StudentFeedback({ studentId: propStudentId }) {
       {!submitted && selectedSubject && currentStep < 10 && (
         <footer style={bottomNav}>
           <button
+            type="button"
             onClick={() => setCurrentStep(Math.max(0, currentStep - 1))}
             disabled={currentStep === 0}
             style={{ ...navBtn, opacity: currentStep === 0 ? 0.4 : 1 }}
@@ -630,20 +822,21 @@ export default function StudentFeedback({ studentId: propStudentId }) {
           </button>
 
           <div style={dotsContainer}>
-            {activeQuestions.map((_, index) => (
+            {activeQuestions.map((q, index) => (
               <div
-                key={index}
-                style={dotStyle(mcqAnswers[index] !== null, currentStep === index)}
+                key={q.id || index}
+                style={dotStyle(scores[index] !== null, currentStep === index)}
               />
             ))}
           </div>
 
           <button
+            type="button"
             onClick={() => setCurrentStep(Math.min(10, currentStep + 1))}
-            disabled={mcqAnswers[currentStep] === null}
+            disabled={scores[currentStep] === null}
             style={{
               ...navBtn,
-              opacity: mcqAnswers[currentStep] === null ? 0.4 : 1,
+              opacity: scores[currentStep] === null ? 0.4 : 1,
             }}
           >
             Next <FaChevronRight />
@@ -655,106 +848,677 @@ export default function StudentFeedback({ studentId: propStudentId }) {
 }
 
 /* =========================================================
-   STYLING OBJECTS
+   BRIGHT CLEAN STYLING OBJECTS
 ========================================================= */
-const appContainer = { minHeight: "100vh", width: "100%", background: "#F8FAFC", fontFamily: "'Inter', system-ui, -apple-system, sans-serif", color: "#0F172A", display: "flex", flexDirection: "column" };
-const headerSection = { width: "100%", background: "#FFFFFF", borderBottom: "1px solid #E2E8F0", padding: "14px 28px", boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "space-between", boxShadow: "0 1px 3px rgba(0,0,0,0.02)" };
-const brandGroup = { display: "flex", alignItems: "center", gap: "12px" };
-const logoBox = { width: "38px", height: "38px", borderRadius: "10px", background: "linear-gradient(135deg, #4F46E5, #6366F1)", color: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "18px", boxShadow: "0 4px 12px rgba(79, 70, 229, 0.2)" };
-const mainTitle = { margin: 0, fontSize: "17px", fontWeight: "800", color: "#0F172A", letterSpacing: "-0.3px" };
-const subTitle = { margin: "2px 0 0", fontSize: "12px", color: "#64748B", fontWeight: "500" };
-const monthPill = { background: "#F1F5F9", border: "1px solid #E2E8F0", padding: "4px 12px", borderRadius: "8px", textAlign: "right" };
-const monthLabel = { display: "block", fontSize: "9px", color: "#64748B", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.5px" };
-const monthValue = { display: "block", color: "#4F46E5", fontSize: "12px", fontWeight: "800" };
-const contentWrapper = { flex: 1, width: "100%", padding: "24px 16px 100px", boxSizing: "border-box" };
-const centerPanel = { width: "100%", maxWidth: "720px", margin: "0 auto" };
-const noticeBanner = { display: "flex", alignItems: "center", gap: "10px", background: "#EFF6FF", border: "1px solid #DBEAFE", padding: "12px 16px", borderRadius: "10px", fontSize: "12px", color: "#1E40AF", lineHeight: "1.4" };
-const errorBanner = { margin: "14px auto 0", maxWidth: "720px", display: "flex", alignItems: "center", gap: "10px", background: "#FEF2F2", border: "1px solid #FECACA", padding: "10px 14px", borderRadius: "8px", color: "#991B1B", fontSize: "12px", fontWeight: "600" };
-const subjectRowCard = { background: "#FFFFFF", borderRadius: "12px", border: "1px solid #E2E8F0", display: "flex", overflow: "hidden", boxShadow: "0 2px 8px rgba(15,23,42,0.03)" };
-const cardAccentStrip = { width: "4px", background: "linear-gradient(180deg, #F59E0B, #D97706)" };
-const cardContent = { flex: 1, padding: "14px 18px", display: "flex", alignItems: "flex-start", gap: "16px" };
-const avatarBox = { width: "48px", height: "48px", borderRadius: "50%", overflow: "hidden", background: "#F8FAFC", display: "flex", alignItems: "center", justifyContent: "center", border: "1.5px solid #E2E8F0", flexShrink: 0 };
-const teacherPhotoImg = { width: "100%", height: "100%", objectFit: "cover" };
-const subjectTag = { display: "inline-block", background: "#FEF3C7", color: "#B45309", fontSize: "10px", fontWeight: "800", padding: "2px 6px", borderRadius: "4px", marginBottom: "3px" };
-const teacherNameText = { margin: 0, fontSize: "15px", fontWeight: "700", color: "#1E293B" };
-const facultySubText = { display: "block", marginTop: "2px", fontSize: "11px", color: "#64748B", fontWeight: "500" };
+const appContainer = {
+  minHeight: "100vh",
+  width: "100%",
+  background: "#F8FAFC",
+  fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
+  color: "#0F172A",
+  display: "flex",
+  flexDirection: "column",
+};
 
-const submitFeedbackBtn = { display: "inline-flex", alignItems: "center", gap: "6px", background: "#3a34a7", color: "#FFFFFF", border: "none", padding: "6px 12px", borderRadius: "6px", fontSize: "15px", fontWeight: "700", cursor: "pointer" };
-const doneBadge = { display: "inline-flex", alignItems: "center", gap: "5px", background: "#8cf2c2", color: "#047857", border: "1px solid #A7F3D0", padding: "5px 12px", borderRadius: "6px", fontSize: "15px", fontWeight: "800" };
+const loadingPage = {
+  minHeight: "100vh",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  background: "#F8FAFC",
+  padding: "20px",
+};
 
-const backToListBtn = { display: "inline-flex", alignItems: "center", gap: "6px", background: "none", border: "none", color: "#4F46E5", fontSize: "12px", fontWeight: "700", cursor: "pointer", marginBottom: "14px" };
-const activeSubjectHeader = { background: "#FFFFFF", padding: "12px 16px", borderRadius: "10px", border: "1px solid #E2E8F0", marginBottom: "16px", display: "flex", alignItems: "center", gap: "12px" };
-const activeTeacherAvatar = { width: "40px", height: "40px", borderRadius: "50%", objectFit: "cover", border: "1.5px solid #E2E8F0" };
-const activeSubTag = { fontSize: "10px", color: "#4F46E5", fontWeight: "800", textTransform: "uppercase" };
-const activeSubTeacher = { margin: "1px 0 0", fontSize: "15px", fontWeight: "800", color: "#0F172A" };
-const questionTop = { display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginBottom: "8px" };
-const smallLabel = { display: "block", fontSize: "9px", color: "#94A3B8", fontWeight: "800", letterSpacing: "0.5px" };
-const questionNumber = { display: "block", marginTop: "1px", fontSize: "18px", color: "#0F172A", fontWeight: "900" };
-const answeredText = { fontSize: "11px", color: "#64748B", fontWeight: "600" };
+const loadingCard = {
+  background: "#FFFFFF",
+  border: "1px solid #E2E8F0",
+  borderRadius: "16px",
+  padding: "28px 36px",
+  textAlign: "center",
+  boxShadow: "0 4px 18px rgba(15, 23, 42, 0.04)",
+};
+
+const loadingSpinner = {
+  width: "32px",
+  height: "32px",
+  border: "3px solid #E2E8F0",
+  borderTop: "3px solid #1E3A8A",
+  borderRadius: "50%",
+  margin: "0 auto",
+};
+
+const headerSection = {
+  width: "100%",
+  background: "#FFFFFF",
+  borderBottom: "1px solid #E2E8F0",
+  padding: "14px 24px",
+  boxSizing: "border-box",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "12px",
+  flexWrap: "wrap",
+  boxShadow: "0 1px 4px rgba(15, 23, 42, 0.03)",
+};
+
+const brandGroup = {
+  display: "flex",
+  alignItems: "center",
+  gap: "12px",
+};
+
+const logoBox = {
+  width: "40px",
+  height: "40px",
+  borderRadius: "12px",
+  background: "linear-gradient(135deg, #1E3A8A, #172554)",
+  color: "#FFFFFF",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  fontSize: "18px",
+  boxShadow: "0 4px 12px rgba(30, 58, 138, 0.22)",
+};
+
+const mainTitle = {
+  margin: 0,
+  fontSize: "17px",
+  fontWeight: "800",
+  color: "#0F172A",
+  letterSpacing: "-0.3px",
+};
+
+const subTitle = {
+  margin: "2px 0 0",
+  fontSize: "12px",
+  color: "#64748B",
+  fontWeight: "500",
+};
+
+const monthPill = {
+  background: "#EFF6FF",
+  border: "1px solid #BFDBFE",
+  padding: "6px 14px",
+  borderRadius: "10px",
+  textAlign: "right",
+};
+
+const monthLabel = {
+  display: "block",
+  fontSize: "9px",
+  color: "#1E3A8A",
+  fontWeight: "800",
+  textTransform: "uppercase",
+  letterSpacing: "0.5px",
+};
+
+const monthValue = {
+  display: "block",
+  color: "#0F172A",
+  fontSize: "13px",
+  fontWeight: "800",
+};
+
+const contentWrapper = {
+  flex: 1,
+  width: "100%",
+  padding: "24px 16px 100px",
+  boxSizing: "border-box",
+};
+
+const centerPanel = {
+  width: "100%",
+  maxWidth: "740px",
+  margin: "0 auto",
+};
+
+const noticeBanner = {
+  display: "flex",
+  alignItems: "center",
+  gap: "10px",
+  background: "#FFFFFF",
+  border: "1px solid #DBEAFE",
+  borderLeft: "4px solid #1E3A8A",
+  padding: "13px 16px",
+  borderRadius: "12px",
+  fontSize: "12.5px",
+  fontWeight: "600",
+  color: "#1E293B",
+  boxShadow: "0 2px 8px rgba(15, 23, 42, 0.02)",
+};
+
+const emptyCard = {
+  background: "#FFFFFF",
+  border: "1px solid #E2E8F0",
+  borderRadius: "14px",
+  textAlign: "center",
+  padding: "40px 20px",
+  color: "#64748B",
+  fontSize: "13px",
+};
+
+const errorBanner = {
+  margin: "14px auto 0",
+  maxWidth: "740px",
+  width: "calc(100% - 32px)",
+  display: "flex",
+  alignItems: "center",
+  gap: "10px",
+  background: "#FEF2F2",
+  border: "1px solid #FECACA",
+  padding: "10px 14px",
+  borderRadius: "10px",
+  color: "#991B1B",
+  fontSize: "12px",
+  fontWeight: "600",
+};
+
+const subjectRowCard = {
+  background: "#FFFFFF",
+  borderRadius: "14px",
+  border: "1px solid #E2E8F0",
+  display: "flex",
+  overflow: "hidden",
+  boxShadow: "0 2px 10px rgba(15, 23, 42, 0.03)",
+};
+
+const cardAccentStrip = {
+  width: "5px",
+  background: "linear-gradient(180deg, #1E3A8A, #16A34A)",
+};
+
+const cardContent = {
+  flex: 1,
+  padding: "16px 18px",
+  display: "flex",
+  alignItems: "flex-start",
+  gap: "16px",
+};
+
+const avatarBox = {
+  width: "50px",
+  height: "50px",
+  borderRadius: "50%",
+  overflow: "hidden",
+  background: "#F1F5F9",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  border: "1.5px solid #E2E8F0",
+  flexShrink: 0,
+};
+
+const teacherPhotoImg = {
+  width: "100%",
+  height: "100%",
+  objectFit: "cover",
+};
+
+const subjectTag = {
+  display: "inline-flex",
+  alignItems: "center",
+  background: "#EFF6FF",
+  color: "#1E3A8A",
+  border: "1px solid #BFDBFE",
+  fontSize: "11px",
+  fontWeight: "800",
+  padding: "2px 8px",
+  borderRadius: "999px",
+};
+
+const monthChip = {
+  display: "inline-block",
+  background: "#F0FDF4",
+  color: "#15803D",
+  border: "1px solid #BBF7D0",
+  fontSize: "11px",
+  fontWeight: "700",
+  padding: "2px 8px",
+  borderRadius: "999px",
+};
+
+const teacherNameText = {
+  margin: "2px 0 0",
+  fontSize: "16px",
+  fontWeight: "800",
+  color: "#0F172A",
+};
+
+const facultySubText = {
+  display: "block",
+  marginTop: "2px",
+  fontSize: "12px",
+  color: "#64748B",
+  fontWeight: "500",
+};
+
+const giveFeedbackBtn = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  background: "#1E3A8A",
+  color: "#FFFFFF",
+  border: "none",
+  padding: "6px 12px",
+  borderRadius: "7px",
+  fontSize: "12px",
+  fontWeight: "700",
+  cursor: "pointer",
+  boxShadow: "0 2px 6px rgba(30, 58, 138, 0.22)",
+};
+
+const doneBadge = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  background: "#ECFDF5",
+  color: "#047857",
+  border: "1px solid #A7F3D0",
+  padding: "6px 12px",
+  borderRadius: "8px",
+  fontSize: "12px",
+  fontWeight: "800",
+};
+
+const backToListBtn = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  background: "none",
+  border: "none",
+  color: "#1E3A8A",
+  fontSize: "12.5px",
+  fontWeight: "700",
+  cursor: "pointer",
+  marginBottom: "14px",
+  padding: 0,
+};
+
+const activeSubjectHeader = {
+  background: "#FFFFFF",
+  padding: "12px 16px",
+  borderRadius: "12px",
+  border: "1px solid #E2E8F0",
+  marginBottom: "16px",
+  display: "flex",
+  alignItems: "center",
+  gap: "12px",
+};
+
+const activeTeacherAvatar = {
+  width: "42px",
+  height: "42px",
+  borderRadius: "50%",
+  objectFit: "cover",
+  border: "1.5px solid #E2E8F0",
+};
+
+const activeTeacherPlaceholder = {
+  width: "42px",
+  height: "42px",
+  borderRadius: "50%",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  background: "#F1F5F9",
+  border: "1.5px solid #E2E8F0",
+};
+
+const activeSubTag = {
+  fontSize: "10.5px",
+  color: "#1E3A8A",
+  fontWeight: "800",
+  textTransform: "uppercase",
+};
+
+const activeSubTeacher = {
+  margin: "2px 0 0",
+  fontSize: "15px",
+  fontWeight: "800",
+  color: "#0F172A",
+};
+
+const questionTop = {
+  display: "flex",
+  alignItems: "flex-end",
+  justifyContent: "space-between",
+  marginBottom: "8px",
+  gap: "8px",
+  flexWrap: "wrap",
+};
+
+const smallLabel = {
+  display: "block",
+  fontSize: "10px",
+  color: "#64748B",
+  fontWeight: "800",
+  letterSpacing: "0.5px",
+};
+
+const questionNumber = {
+  display: "block",
+  marginTop: "2px",
+  fontSize: "18px",
+  color: "#0F172A",
+  fontWeight: "900",
+};
+
+const answeredText = {
+  fontSize: "12px",
+  color: "#64748B",
+  fontWeight: "600",
+};
 
 const liveScoreBadge = (pct) => ({
-  display: "inline-flex", alignItems: "center", gap: "4px",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "4px",
   background: pct >= 75 ? "#ECFDF5" : pct >= 50 ? "#FEF3C7" : "#FEF2F2",
   color: pct >= 75 ? "#047857" : pct >= 50 ? "#B45309" : "#DC2626",
-  padding: "3px 8px", borderRadius: "6px", fontSize: "11px", fontWeight: "800",
-  border: `1px solid ${pct >= 75 ? "#A7F3D0" : pct >= 50 ? "#FDE68A" : "#FECACA"}`
+  padding: "3px 8px",
+  borderRadius: "6px",
+  fontSize: "11px",
+  fontWeight: "800",
+  border: `1px solid ${pct >= 75 ? "#A7F3D0" : pct >= 50 ? "#FDE68A" : "#FECACA"}`,
 });
 
-const progressTrack = { width: "100%", height: "6px", background: "#E2E8F0", borderRadius: "10px", overflow: "hidden", marginBottom: "18px" };
+const progressTrack = {
+  width: "100%",
+  height: "7px",
+  background: "#E2E8F0",
+  borderRadius: "999px",
+  overflow: "hidden",
+  marginBottom: "18px",
+};
+
 const progressFill = (pct) => ({
   height: "100%",
-  background: pct >= 75 ? "linear-gradient(90deg, #10B981, #059669)" : pct >= 50 ? "linear-gradient(90deg, #F59E0B, #D97706)" : "linear-gradient(90deg, #EF4444, #DC2626)",
+  background:
+    pct >= 75
+      ? "linear-gradient(90deg, #16A34A, #22C55E)"
+      : pct >= 50
+      ? "linear-gradient(90deg, #EAB308, #FACC15)"
+      : "linear-gradient(90deg, #1E3A8A, #8B5CF6)",
+  borderRadius: "999px",
+  transition: "width 0.25s ease, background 0.25s ease",
+});
+
+const questionCard = {
+  background: "#FFFFFF",
+  border: "1px solid #E2E8F0",
+  borderRadius: "16px",
+  padding: "24px",
+  boxShadow: "0 4px 18px rgba(15, 23, 42, 0.03)",
+};
+
+const questionCardTopRow = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: "10px",
+  marginBottom: "14px",
+};
+
+const questionIcon = {
+  width: "38px",
+  height: "38px",
   borderRadius: "10px",
-  transition: "width 0.3s ease, background 0.3s ease"
+  background: "#EFF6FF",
+  color: "#1E3A8A",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  fontSize: "17px",
+};
+
+const monthContextPill = {
+  background: "#F0FDF4",
+  color: "#15803D",
+  border: "1px solid #BBF7D0",
+  padding: "4px 10px",
+  borderRadius: "999px",
+  fontSize: "11px",
+  fontWeight: "700",
+};
+
+const boldQuestionText = {
+  margin: 0,
+  color: "#0F172A",
+  fontSize: "16.5px",
+  lineHeight: "1.55",
+  fontWeight: "800",
+};
+
+const scaleHintText = {
+  margin: "12px 0 18px",
+  color: "#475569",
+  fontSize: "12.5px",
+  fontWeight: "600",
+};
+
+const verticalScoreStack = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "10px",
+};
+
+const verticalScoreBtn = (isFilled, cfg, idx) => ({
+  width: "calc(100% - 14px)",
+  marginLeft: `${14 + idx * 3}px`,
+  padding: "11px 14px",
+  boxSizing: "border-box",
+  borderRadius: "12px",
+  border: isFilled ? `2px solid ${cfg.border}` : "1px solid #E2E8F0",
+  background: isFilled ? cfg.fillBg : "#FFFFFF",
+  color: isFilled ? cfg.text : "#0F172A",
+  display: "flex",
+  alignItems: "center",
+  gap: "12px",
+  textAlign: "left",
+  cursor: "pointer",
+  boxShadow: isFilled ? "0 4px 12px rgba(15, 23, 42, 0.08)" : "0 1px 3px rgba(15, 23, 42, 0.02)",
+  transition: "all 0.18s ease",
 });
 
-const questionCard = { background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "16px", padding: "22px", boxShadow: "0 4px 16px rgba(15,23,42,0.02)" };
-const questionIcon = { width: "36px", height: "36px", borderRadius: "10px", background: "#EEF2FF", color: "#4F46E5", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "16px", marginBottom: "12px" };
-
-const boldQuestionText = { margin: 0, color: "#0F172A", fontSize: "16px", lineHeight: "1.5", fontWeight: "800", letterSpacing: "-0.2px" };
-const chooseText = { margin: "8px 0 16px", color: "#64748B", fontSize: "11px", fontWeight: "500" };
-
-const tabularOptionsGrid = { display: "flex", flexDirection: "column", border: "1px solid #CBD5E1", borderRadius: "10px", overflow: "hidden", background: "#FFFFFF" };
-const tableRowOptionBtn = (active, index) => ({
-  width: "100%", padding: "12px 14px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: "10px", textAlign: "left",
-  border: "none", borderBottom: "1px solid #E2E8F0",
-  background: active ? (index === 0 ? "#a3d368b5" : index === 1 ? "#44ff00" : index === 2 ? "#a5934e" : "#f84646") : "#FFFFFF",
-  color: active ? (index === 0 ? "#065F46" : index === 1 ? "#192f79" : index === 2 ? "#92400E" : "#991B1B") : "#1E293B",
-  cursor: "pointer", transition: "all .15s ease"
+const scoreCircle = (isFilled, cfg) => ({
+  width: "26px",
+  height: "26px",
+  borderRadius: "50%",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  fontSize: "12.5px",
+  fontWeight: "900",
+  flexShrink: 0,
+  background: isFilled ? "rgba(255, 255, 255, 0.25)" : cfg.badgeBg,
+  color: isFilled ? cfg.text : cfg.badgeText,
+  border: isFilled ? "1px solid rgba(255,255,255,0.45)" : `1px solid ${cfg.border}`,
 });
 
-const optCircle = (active, index) => ({
-  width: "24px", height: "24px", minWidth: "24px", borderRadius: "6px",
-  background: active ? (index === 0 ? "#10B981" : index === 1 ? "#3B82F6" : index === 2 ? "#F59E0B" : "#EF4444") : "#F1F5F9",
-  color: active ? "#FFFFFF" : "#64748B", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: "800"
-});
+const finalBox = {
+  background: "#FFFFFF",
+  border: "1px solid #E2E8F0",
+  borderRadius: "16px",
+  padding: "24px",
+  boxShadow: "0 4px 18px rgba(15, 23, 42, 0.03)",
+};
 
-const finalBox = { background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "16px", padding: "22px", boxShadow: "0 4px 16px rgba(15,23,42,0.02)" };
-const finalHeader = { display: "flex", alignItems: "center", gap: "12px", marginBottom: "18px" };
-const finalIcon = { width: "42px", height: "42px", borderRadius: "10px", background: "#EEF2FF", color: "#4F46E5", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "18px" };
-const finalTitle = { margin: 0, fontSize: "16px", fontWeight: "800", color: "#0F172A" };
-const finalSubTitle = { margin: "2px 0 0", fontSize: "12px", color: "#64748B" };
-const fieldGroup = { marginBottom: "16px" };
-const labelStyle = { display: "block", fontSize: "10px", fontWeight: "800", color: "#64748B", marginBottom: "6px", letterSpacing: "0.5px" };
-const inputStyle = { width: "100%", padding: "12px", borderRadius: "10px", border: "1px solid #CBD5E1", fontSize: "13px", boxSizing: "border-box", outline: "none", fontFamily: "inherit", resize: "vertical", minHeight: "80px" };
-const ratingSection = { background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "12px", padding: "16px", textAlign: "center", marginBottom: "20px" };
-const ratingTitle = { margin: 0, fontSize: "14px", fontWeight: "800", color: "#1E293B" };
-const ratingSub = { margin: "4px 0 12px", fontSize: "11px", color: "#64748B" };
-const starsContainer = { display: "flex", justifyContent: "center", gap: "8px" };
-const starButton = { background: "none", border: "none", fontSize: "24px", cursor: "pointer", padding: "4px" };
-const compactPrimaryBtn = { width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", background: "#4F46E5", color: "#FFFFFF", border: "none", padding: "12px", borderRadius: "10px", fontSize: "13px", fontWeight: "700", cursor: "pointer", boxShadow: "0 4px 12px rgba(79, 70, 229, 0.2)" };
-const successCard = { background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "16px", padding: "32px 20px", textAlign: "center", boxShadow: "0 4px 16px rgba(15,23,42,0.02)" };
-const successIcon = { width: "56px", height: "56px", borderRadius: "50%", background: "#ECFDF5", color: "#059669", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "26px", margin: "0 auto 16px" };
-const successTitle = { margin: "0 0 8px", fontSize: "18px", fontWeight: "900", color: "#0F172A" };
-const successText = { margin: "0 0 20px", fontSize: "13px", color: "#64748B", lineHeight: "1.5" };
-const bottomNav = { position: "fixed", bottom: 0, left: 0, right: 0, background: "#FFFFFF", borderTop: "1px solid #E2E8F0", padding: "12px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", boxSizing: "border-box", zIndex: 10 };
-const navBtn = { display: "inline-flex", alignItems: "center", gap: "6px", background: "#F1F5F9", color: "#1E293B", border: "none", padding: "8px 14px", borderRadius: "8px", fontSize: "12px", fontWeight: "700", cursor: "pointer" };
-const dotsContainer = { display: "flex", gap: "6px" };
-const dotStyle = (answered, active) => ({
-  width: active ? "18px" : "8px", height: "8px", borderRadius: "4px",
-  background: active ? "#4F46E5" : answered ? "#10B981" : "#CBD5E1",
-  transition: "all 0.2s ease"
+const finalHeader = {
+  display: "flex",
+  alignItems: "center",
+  gap: "12px",
+  marginBottom: "18px",
+};
+
+const finalIcon = {
+  width: "38px",
+  height: "38px",
+  borderRadius: "10px",
+  background: "#EFF6FF",
+  color: "#1E3A8A",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  fontSize: "16px",
+};
+
+const finalTitle = {
+  margin: 0,
+  fontSize: "17px",
+  fontWeight: "800",
+  color: "#0F172A",
+};
+
+const finalSubTitle = {
+  margin: "2px 0 0",
+  fontSize: "12px",
+  color: "#64748B",
+};
+
+const fieldGroup = {
+  marginBottom: "14px",
+};
+
+const labelStyle = {
+  display: "block",
+  fontSize: "10px",
+  fontWeight: "800",
+  color: "#475569",
+  letterSpacing: "0.5px",
+  marginBottom: "6px",
+};
+
+const inputStyle = {
+  width: "100%",
+  minHeight: "76px",
+  padding: "10px 12px",
+  borderRadius: "10px",
+  border: "1px solid #CBD5E1",
+  fontSize: "13px",
+  fontFamily: "inherit",
+  color: "#0F172A",
+  background: "#FFFFFF",
+  boxSizing: "border-box",
+  resize: "vertical",
+};
+
+const ratingSection = {
+  marginTop: "16px",
+  paddingTop: "14px",
+  borderTop: "1px solid #E2E8F0",
+  textAlign: "center",
+};
+
+const ratingTitle = {
+  margin: 0,
+  fontSize: "14px",
+  fontWeight: "800",
+  color: "#0F172A",
+};
+
+const ratingSub = {
+  margin: "4px 0 12px",
+  fontSize: "12px",
+  color: "#64748B",
+};
+
+const starsContainer = {
+  display: "flex",
+  justifyContent: "center",
+  gap: "10px",
+};
+
+const starButton = {
+  background: "none",
+  border: "none",
+  fontSize: "26px",
+  cursor: "pointer",
+  padding: "4px",
+};
+
+const compactPrimaryBtn = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "8px",
+  background: "#1E3A8A",
+  color: "#FFFFFF",
+  border: "none",
+  padding: "10px 18px",
+  borderRadius: "10px",
+  fontSize: "13px",
+  fontWeight: "700",
+  cursor: "pointer",
+  marginTop: "14px",
+};
+
+const successCard = {
+  background: "#FFFFFF",
+  border: "1px solid #E2E8F0",
+  borderRadius: "16px",
+  padding: "30px 22px",
+  textAlign: "center",
+  boxShadow: "0 4px 18px rgba(15, 23, 42, 0.03)",
+};
+
+const successIcon = {
+  fontSize: "42px",
+  color: "#16A34A",
+  marginBottom: "10px",
+};
+
+const successTitle = {
+  margin: "0 0 8px",
+  fontSize: "20px",
+  fontWeight: "800",
+  color: "#0F172A",
+};
+
+const successText = {
+  margin: "0 auto",
+  maxWidth: "520px",
+  fontSize: "13px",
+  color: "#475569",
+  lineHeight: "1.6",
+};
+
+const bottomNav = {
+  position: "fixed",
+  bottom: 0,
+  left: 0,
+  right: 0,
+  background: "#FFFFFF",
+  borderTop: "1px solid #E2E8F0",
+  padding: "10px 20px",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  zIndex: 20,
+};
+
+const navBtn = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  background: "#F1F5F9",
+  color: "#0F172A",
+  border: "1px solid #CBD5E1",
+  padding: "8px 12px",
+  borderRadius: "8px",
+  fontSize: "12px",
+  fontWeight: "700",
+  cursor: "pointer",
+};
+
+const dotsContainer = {
+  display: "flex",
+  alignItems: "center",
+  gap: "6px",
+};
+
+const dotStyle = (answered, isCurrent) => ({
+  width: isCurrent ? "16px" : "8px",
+  height: "8px",
+  borderRadius: "999px",
+  background: isCurrent ? "#1E3A8A" : answered ? "#16A34A" : "#CBD5E1",
+  transition: "all 0.2s ease",
 });
-const loadingPage = { minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#F8FAFC" };
-const loadingCard = { background: "#FFFFFF", padding: "28px", borderRadius: "16px", border: "1px solid #E2E8F0", textAlign: "center", boxShadow: "0 4px 16px rgba(15,23,42,0.03)" };
-const loadingSpinner = { width: "32px", height: "32px", border: "3px solid #E2E8F0", borderTopColor: "#4F46E5", borderRadius: "50%", animation: "spin 0.8s linear infinite", margin: "0 auto" };
