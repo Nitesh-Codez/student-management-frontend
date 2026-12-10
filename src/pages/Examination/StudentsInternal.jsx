@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import api from "../../services/api";
 import {
   FaGraduationCap,
@@ -16,12 +16,47 @@ import {
   FaShieldAlt,
   FaSmile,
   FaStar,
-  FaFilePdf,
-  FaImage,
   FaDownload,
   FaExternalLinkAlt,
-  FaCalendarAlt
+  FaCalendarAlt,
+  FaTimes
 } from "react-icons/fa";
+
+const EXAM_THEMES = {
+  "PRE-FINAL": {
+    headerBg: "linear-gradient(100deg, #0f172a 0%, #1e3a8a 58%, #0f766e 100%)",
+    primary: "#1e3a8a",
+    pillBg: "#e0e7ff",
+    pillText: "#1e3a8a"
+  },
+  FINAL: {
+    headerBg: "linear-gradient(100deg, #064e3b 0%, #047857 58%, #0f172a 100%)",
+    primary: "#047857",
+    pillBg: "#d1fae5",
+    pillText: "#064e3b"
+  },
+  "REAPPEAR 1": {
+    headerBg: "linear-gradient(100deg, #1e293b 0%, #92400e 60%, #b45309 100%)",
+    primary: "#b45309",
+    pillBg: "#fef3c7",
+    pillText: "#78350f"
+  },
+  "REAPPEAR 2": {
+    headerBg: "linear-gradient(100deg, #1e293b 0%, #881337 60%, #0f766e 100%)",
+    primary: "#9f1239",
+    pillBg: "#ffe4e6",
+    pillText: "#881337"
+  }
+};
+
+const RIBBON_PALETTE = [
+  "#1e3a8a",
+  "#047857",
+  "#0f766e",
+  "#334155",
+  "#b45309",
+  "#4338ca"
+];
 
 const StudentInternal = () => {
   const user = JSON.parse(localStorage.getItem("user") || "{}");
@@ -31,15 +66,18 @@ const StudentInternal = () => {
   const [loading, setLoading] = useState(true);
 
   const [examType, setExamType] = useState("PRE-FINAL");
+  const [selectedSubjectModal, setSelectedSubjectModal] = useState(null);
 
   // ==================================================
-  // NEW: Academic Documents
+  // Academic Documents
   // ==================================================
   const [examDocuments, setExamDocuments] = useState([]);
   const [documentsLoading, setDocumentsLoading] = useState(false);
 
+  const activeTheme = EXAM_THEMES[examType] || EXAM_THEMES["PRE-FINAL"];
+
   // ==================================================
-  // Fetch Student Marks
+  // Fetch Student Marks (Same API)
   // ==================================================
   const fetchStudentMarks = async () => {
     if (!user.id) return;
@@ -58,56 +96,45 @@ const StudentInternal = () => {
   };
 
   // ==================================================
-// NEW: Fetch Exam Syllabus / Timetable
-// ==================================================
-const fetchExamDocuments = async () => {
-  const userData = JSON.parse(
-    localStorage.getItem("user") || "{}"
-  );
+  // Fetch Exam Syllabus / Timetable (Same API)
+  // ==================================================
+  const fetchExamDocuments = async () => {
+    const userData = JSON.parse(localStorage.getItem("user") || "{}");
 
-  const studentClass =
-    userData.class ||
-    userData.className ||
-    userData.class_name;
+    const studentClass =
+      userData.class || userData.className || userData.class_name;
 
-  if (!studentClass) {
-    console.error("Student class not found in localStorage");
-    setExamDocuments([]);
-    return;
-  }
+    if (!studentClass) {
+      console.error("Student class not found in localStorage");
+      setExamDocuments([]);
+      return;
+    }
 
-  try {
-    setDocumentsLoading(true);
+    try {
+      setDocumentsLoading(true);
 
-    const res = await api.get(
-      "/api/exams-details/documents",
-      {
+      const res = await api.get("/api/exams-details/documents", {
         params: {
           class_name: studentClass,
           exam_type: examType
         }
-      }
-    );
+      });
 
-    if (res.data?.success) {
-      setExamDocuments(
-        res.data.data || res.data.documents || []
-      );
-    } else {
+      if (res.data?.success) {
+        setExamDocuments(res.data.data || res.data.documents || []);
+      } else {
+        setExamDocuments([]);
+      }
+    } catch (error) {
+      console.error("Error fetching exam documents:", error);
       setExamDocuments([]);
+    } finally {
+      setDocumentsLoading(false);
     }
-  } catch (error) {
-    console.error(
-      "Error fetching exam documents:",
-      error
-    );
-    setExamDocuments([]);
-  } finally {
-    setDocumentsLoading(false);
-  }
-};
+  };
+
   // ==================================================
-  // Fetch Subjects + Marks + Documents
+  // Fetch Subjects + Marks + Documents (Same API)
   // ==================================================
   useEffect(() => {
     const fetchData = async () => {
@@ -117,19 +144,15 @@ const fetchExamDocuments = async () => {
       await fetchExamDocuments();
 
       try {
-        const res = await api.get(
-          `/api/students/my-exam-details`,
-          {
-            params: {
-              student_id: user.id,
-              exam_type: examType
-            }
+        const res = await api.get(`/api/students/my-exam-details`, {
+          params: {
+            student_id: user.id,
+            exam_type: examType
           }
-        );
+        });
 
         const serverSubjects =
-          res.data?.subjects ||
-          res.data?.data?.subjects;
+          res.data?.subjects || res.data?.data?.subjects;
 
         if (
           serverSubjects &&
@@ -160,30 +183,58 @@ const fetchExamDocuments = async () => {
     return marksData.find(
       (m) =>
         m.subject &&
-        m.subject.toLowerCase() ===
-          subjectName.toLowerCase() &&
+        m.subject.toLowerCase() === subjectName.toLowerCase() &&
         m.exam_type &&
-        m.exam_type.toUpperCase() ===
-          examType.toUpperCase()
+        m.exam_type.toUpperCase() === examType.toUpperCase()
     );
   };
 
   // ==================================================
-  // NEW: Find Syllabus
+  // Summary Metrics
   // ==================================================
-  const syllabusDocument = examDocuments.find(
-    (doc) =>
-      String(doc.document_type || "").toUpperCase() ===
-      "SYLLABUS"
-  );
+  const summaryStats = useMemo(() => {
+    let totalScored = 0;
+    let evaluatedCount = 0;
+
+    subjects.forEach((subj) => {
+      const m = getMarksForSubject(subj);
+      const hasTotal =
+        m?.total_marks !== undefined &&
+        m?.total_marks !== null &&
+        m?.total_marks !== "";
+
+      if (hasTotal) {
+        evaluatedCount += 1;
+        totalScored +=
+          Number(m.task || 0) +
+          Number(m.viva_marks || 0) +
+          Number(m.behaviour || 0) +
+          Number(m.attendance_marks || 0);
+      }
+    });
+
+    const maxMarks = subjects.length * 25;
+    const percentage =
+      maxMarks > 0 ? ((totalScored / maxMarks) * 100).toFixed(1) : "0.0";
+
+    return {
+      totalScored: totalScored.toFixed(1),
+      maxMarks,
+      percentage,
+      evaluatedCount,
+      totalSubjects: subjects.length
+    };
+  }, [subjects, marksData, examType]);
 
   // ==================================================
-  // NEW: Find Timetable
+  // Find Syllabus & Timetable
   // ==================================================
+  const syllabusDocument = examDocuments.find(
+    (doc) => String(doc.document_type || "").toUpperCase() === "SYLLABUS"
+  );
+
   const timetableDocument = examDocuments.find(
-    (doc) =>
-      String(doc.document_type || "").toUpperCase() ===
-      "TIMETABLE"
+    (doc) => String(doc.document_type || "").toUpperCase() === "TIMETABLE"
   );
 
   // ==================================================
@@ -195,79 +246,75 @@ const fetchExamDocuments = async () => {
       return;
     }
 
-    window.open(
-      document.file_path,
-      "_blank",
-      "noopener,noreferrer"
-    );
+    window.open(document.file_path, "_blank", "noopener,noreferrer");
   };
 
   // ==================================================
-  // Document Card
+  // Compact Document Strip Item
   // ==================================================
-  const DocumentCard = ({
-    title,
-    document,
-    icon,
-    description
-  }) => {
+  const DocumentStripItem = ({ title, document, icon, description, accent }) => {
     const fileUrl = document?.file_path;
 
     return (
-      <div style={styles.documentCard}>
-        <div style={styles.documentIcon}>
-          {icon}
+      <div
+        style={{
+          ...styles.docStripItem,
+          borderLeft: `4px solid ${accent}`
+        }}
+      >
+        <div style={styles.docStripLeft}>
+          <div
+            style={{
+              ...styles.docIconWrap,
+              background: `${accent}14`,
+              color: accent
+            }}
+          >
+            {icon}
+          </div>
+
+          <div style={{ minWidth: 0 }}>
+            <div style={styles.docTitle}>{title}</div>
+            <div style={styles.docDesc}>{document?.title || description}</div>
+            {document?.uploaded_at && (
+              <div style={styles.docDate}>
+                <FaCalendarAlt size={10} />
+                <span>
+                  Uploaded on{" "}
+                  {new Date(document.uploaded_at).toLocaleDateString()}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
 
-        <div style={styles.documentContent}>
-          <h3 style={styles.documentTitle}>
-            {title}
-          </h3>
-
-          <p style={styles.documentDescription}>
-            {document?.title ||
-              description}
-          </p>
-
-          {document?.uploaded_at && (
-            <div style={styles.uploadedDate}>
-              <FaCalendarAlt size={10} />
-              <span>
-                Uploaded:{" "}
-                {new Date(
-                  document.uploaded_at
-                ).toLocaleDateString()}
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div style={styles.documentActions}>
+        <div style={styles.docActions}>
           {fileUrl ? (
             <>
               <button
-                style={styles.viewDocumentBtn}
-                onClick={() =>
-                  openDocument(document)
-                }
+                style={{ ...styles.viewDocBtn, background: accent }}
+                onClick={() => openDocument(document)}
               >
-                <FaExternalLinkAlt size={11} />
-                View
+                <FaExternalLinkAlt size={10} />
+                <span>Open Document</span>
               </button>
 
               <a
                 href={fileUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                style={styles.downloadBtn}
+                style={{
+                  ...styles.downloadDocBtn,
+                  color: accent,
+                  borderColor: `${accent}44`
+                }}
+                title="Download File"
               >
                 <FaDownload size={11} />
               </a>
             </>
           ) : (
-            <span style={styles.pendingDocument}>
-              Not Available
-            </span>
+            <span style={styles.notAvailableTag}>Not Uploaded</span>
           )}
         </div>
       </div>
@@ -276,319 +323,223 @@ const fetchExamDocuments = async () => {
 
   return (
     <div style={styles.pageContainer}>
+      <style>{`
+        @keyframes spin {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
+        }
+        .subject-ribbon {
+          transition: transform 0.16s ease, box-shadow 0.16s ease;
+        }
+        .subject-ribbon:hover {
+          transform: translateX(4px);
+          box-shadow: 0 6px 18px rgba(15, 23, 42, 0.07) !important;
+        }
+        @media (max-width: 860px) {
+          .subject-ribbon {
+            flex-direction: column !important;
+            align-items: flex-start !important;
+            gap: 12px !important;
+          }
+          .ribbon-scores-wrap {
+            width: 100% !important;
+            justify-content: flex-start !important;
+          }
+        }
+      `}</style>
 
       {/* ==================================================
-          TOP BRANDING
+          TOP HEADER BANNER WITH ACTIVE EXAM DISPLAY
       ================================================== */}
-      <div style={styles.topHeaderBanner}>
-
+      <header
+        style={{
+          ...styles.topHeaderBanner,
+          background: activeTheme.headerBg
+        }}
+      >
         <div style={styles.brandTitleRow}>
-
           <div style={styles.brandGroup}>
-
             <div style={styles.brandLogoIcon}>
-              <FaStar
-                color="#ffffff"
-                size={14}
-              />
+              <FaStar color="#ffffff" size={13} />
             </div>
+            <h1 style={styles.brandName}>SmartZone</h1>
 
-            <h1 style={styles.brandName}>
-              Smart
-              <span style={{ color: "#2563eb" }}>
-                Zone
-              </span>
-            </h1>
-
-          </div>
-
-          <div style={styles.sessionBadge}>
-            <FaAward
-              color="#d97706"
-              size={14}
-            />
-
-            <span>
-              Session: 2026-27
+            <span style={styles.activeExamHeaderBadge}>
+              Active Examination: {examType}
             </span>
           </div>
 
+          <div style={styles.headerBadgesRight}>
+            <div style={styles.sessionBadge}>
+              <FaAward color="#fcd34d" size={13} />
+              <span>Session: 2026-27</span>
+            </div>
+
+            <div style={styles.portalSecurityBadge}>
+              <FaShieldAlt color="#6ee7b7" size={12} />
+              <span>Verified Academic Record</span>
+            </div>
+          </div>
         </div>
 
         <div style={styles.bannerContent}>
-
           <div style={styles.bannerLeft}>
-
             <div style={styles.avatarBox}>
-              <FaUserCircle
-                size={38}
-                color="#2563eb"
-              />
+              <FaUserCircle size={36} color="#ffffff" />
             </div>
 
             <div>
-
               <h2 style={styles.welcomeText}>
-                Welcome back,{" "}
-                {user.name || "Student"}!
+                {user.name || "Student"} — {examType} Internal Assessment
               </h2>
-
               <p style={styles.rollText}>
-                ID: {user.id || "-"} &bull; Class:{" "}
-                {user.className || "-"}
+                Student ID: {user.id || "-"} &bull; Class:{" "}
+                {user.className || user.class || "-"}
               </p>
+            </div>
+          </div>
 
+          {/* Inline Aggregate Summary */}
+          <div style={styles.headerMetricsStrip}>
+            <div style={styles.metricCell}>
+              <span style={styles.metricValue}>
+                {summaryStats.totalScored} / {summaryStats.maxMarks}
+              </span>
+              <span style={styles.metricLabel}>Total Marks</span>
             </div>
 
+            <div style={styles.metricDivider} />
+
+            <div style={styles.metricCell}>
+              <span style={styles.metricValue}>{summaryStats.percentage}%</span>
+              <span style={styles.metricLabel}>Aggregate Percentage</span>
+            </div>
+
+            <div style={styles.metricDivider} />
+
+            <div style={styles.metricCell}>
+              <span style={styles.metricValue}>
+                {summaryStats.evaluatedCount} / {summaryStats.totalSubjects}
+              </span>
+              <span style={styles.metricLabel}>Subjects Evaluated</span>
+            </div>
           </div>
-
-          <div style={styles.portalSecurityBadge}>
-            <FaShieldAlt
-              color="#059669"
-              size={13}
-            />
-
-            <span>
-              Verified Secure Portal
-            </span>
-          </div>
-
         </div>
-      </div>
+      </header>
 
       {/* ==================================================
-          MAIN TITLE + EXAM FILTER
+          EXAMINATION FILTER BAR (QUICK PILLS + DROPDOWN)
       ================================================== */}
-      <div style={styles.headerContainer}>
-
-        <div>
-
-          <h2 style={styles.mainTitle}>
-            Internal Assessments
-          </h2>
-
-          <p style={styles.subTitle}>
-            Analytics Dashboard for:{" "}
-            <span
-              style={{
-                color: "#2563eb",
-                fontWeight: "700"
-              }}
-            >
-              {examType}
-            </span>
-          </p>
-
+      <div style={styles.filterToolbar}>
+        <div style={styles.examPillsRow}>
+          {["PRE-FINAL", "FINAL", "REAPPEAR 1", "REAPPEAR 2"].map((type) => {
+            const isSelected = examType === type;
+            const itemTheme = EXAM_THEMES[type] || activeTheme;
+            return (
+              <button
+                key={type}
+                onClick={() => setExamType(type)}
+                style={{
+                  ...styles.examPillBtn,
+                  background: isSelected ? itemTheme.primary : "#ffffff",
+                  color: isSelected ? "#ffffff" : "#1e293b",
+                  borderColor: isSelected ? itemTheme.primary : "#cbd5e1"
+                }}
+              >
+                {type}
+              </button>
+            );
+          })}
         </div>
 
         <div style={styles.examSelectorBox}>
-
-          <div style={styles.filterIconWrapper}>
-            <FaFilter
-              color="#2563eb"
-              size={13}
-            />
-          </div>
-
-          <span style={styles.selectorLabel}>
-            Exam Period:
-          </span>
-
+          <FaFilter color={activeTheme.primary} size={12} />
+          <span style={styles.selectorLabel}>Examination Period:</span>
           <select
             value={examType}
-            onChange={(e) =>
-              setExamType(e.target.value)
-            }
-            style={styles.dropdown}
+            onChange={(e) => setExamType(e.target.value)}
+            style={{ ...styles.dropdown, color: activeTheme.primary }}
           >
-            <option value="PRE-FINAL">
-              PRE-FINAL
-            </option>
-
-            <option value="FINAL">
-              FINAL
-            </option>
-
-            <option value="REAPPEAR 1">
-              REAPPEAR 1
-            </option>
-
-            <option value="REAPPEAR 2">
-              REAPPEAR 2
-            </option>
+            <option value="PRE-FINAL">PRE-FINAL</option>
+            <option value="FINAL">FINAL</option>
+            <option value="REAPPEAR 1">REAPPEAR 1</option>
+            <option value="REAPPEAR 2">REAPPEAR 2</option>
           </select>
-
         </div>
       </div>
 
       {/* ==================================================
-          NEW: EXAM DOCUMENTS
+          SYLLABUS, TIMETABLE & SCHEDULE NOTICE STRIP
       ================================================== */}
       <div style={styles.documentsSection}>
-
         <div style={styles.documentsHeader}>
-
-          <div>
-            <h2 style={styles.documentsMainTitle}>
-              <FaBookOpen
-                size={16}
-                color="#2563eb"
-              />
-
-              Exam Documents
-            </h2>
-
-            <p style={styles.documentsSubTitle}>
-              {examType} examination documents
-            </p>
+          <div style={styles.documentsTitleGroup}>
+            <FaBookOpen size={15} color={activeTheme.primary} />
+            <h3 style={styles.documentsMainTitle}>
+              {examType} — Syllabus & Examination Timetable
+            </h3>
           </div>
 
-          <div style={styles.examBadge}>
-            {examType}
+          <div style={styles.statusPill}>
+            <FaCheckCircle color="#047857" size={12} />
+            <span>Schedules Synchronized</span>
           </div>
-
         </div>
 
         {documentsLoading ? (
-
           <div style={styles.documentLoading}>
-            Loading exam documents...
+            Retrieving {examType} syllabus and examination timetable...
           </div>
-
         ) : (
-
-          <div style={styles.documentsGrid}>
-
-            {/* SYLLABUS */}
-
-            <DocumentCard
-              title="Exam Syllabus"
+          <div style={styles.documentsRow}>
+            <DocumentStripItem
+              title="Examination Syllabus"
               document={syllabusDocument}
-              icon={
-                <FaBookOpen
-                  size={22}
-                  color="#2563eb"
-                />
-              }
-              description={
-                `View ${examType} examination syllabus`
-              }
+              icon={<FaBookOpen size={16} />}
+              description={`Official syllabus document for ${examType}`}
+              accent="#1e3a8a"
             />
 
-            {/* TIMETABLE */}
-
-            <DocumentCard
-              title="Exam Timetable"
+            <DocumentStripItem
+              title="Examination Timetable"
               document={timetableDocument}
-              icon={
-                <FaClock
-                  size={22}
-                  color="#059669"
-                />
-              }
-              description={
-                `View ${examType} examination timetable`
-              }
+              icon={<FaClock size={16} />}
+              description={`Schedule and examination dates for ${examType}`}
+              accent="#047857"
             />
-
           </div>
         )}
-
       </div>
 
       {/* ==================================================
-          NOTICE
-      ================================================== */}
-      <div style={styles.timeTableBox}>
-
-        <div style={styles.timeTableInner}>
-
-          <div style={styles.timeTableIconWrapper}>
-            <FaClock
-              color="#059669"
-              size={16}
-            />
-          </div>
-
-          <div>
-
-            <h3 style={styles.timeTableTitle}>
-              Schedule Announcement —{" "}
-              {examType}
-            </h3>
-
-            <p style={styles.timeTableDesc}>
-              Examination schedules and hall
-              allocations are live. Keep track
-              of your deadlines and score updates
-              below.
-            </p>
-
-          </div>
-
-        </div>
-
-        <div style={styles.statusPill}>
-
-          <FaCheckCircle
-            color="#059669"
-            size={12}
-          />
-
-          <span>
-            Live Sync
-          </span>
-
-        </div>
-
-      </div>
-
-      {/* ==================================================
-          MARKS
+          SUBJECT RIBBONS (COMPACT HORIZONTAL ROWS, NO BIG BOXES)
       ================================================== */}
       {loading ? (
-
         <div style={styles.loaderContainer}>
-
-          <div style={styles.spinner}></div>
-
+          <div
+            style={{
+              ...styles.spinner,
+              borderTopColor: activeTheme.primary
+            }}
+          />
           <p style={styles.loaderText}>
-            Securely loading {examType} reports...
+            Loading {examType} internal assessment records...
           </p>
-
         </div>
-
       ) : subjects.length === 0 ? (
-
         <div style={styles.noDataContainer}>
-
-          <div style={styles.noDataIconBox}>
-            <FaBookOpen
-              size={32}
-              color="#64748b"
-            />
-          </div>
-
-          <h3 style={styles.noDataTitle}>
-            No Records Found
-          </h3>
-
+          <FaBookOpen size={28} color="#64748b" />
+          <h3 style={styles.noDataTitle}>No Assessment Records Available</h3>
           <p style={styles.noDataText}>
-            No subjects are mapped for the{" "}
-            <b>{examType}</b> assessment phase
-            under your current profile.
+            No subjects are mapped for the <strong>{examType}</strong>{" "}
+            examination period under your profile.
           </p>
-
         </div>
-
       ) : (
-
-        <div style={styles.courseGrid}>
-
+        <div style={styles.ribbonList}>
           {subjects.map((subject, index) => {
-
-            const m =
-              getMarksForSubject(subject);
+            const m = getMarksForSubject(subject);
+            const rowAccent = RIBBON_PALETTE[index % RIBBON_PALETTE.length];
 
             const calculatedInternalTotal =
               m?.total_marks !== undefined &&
@@ -603,273 +554,316 @@ const fetchExamDocuments = async () => {
                 : null;
 
             return (
-
               <div
                 key={index}
-                style={styles.subjectCard}
+                className="subject-ribbon"
+                style={{
+                  ...styles.subjectRibbon,
+                  borderLeft: `5px solid ${rowAccent}`
+                }}
               >
-
-                {/* SUBJECT HEADER */}
-
-                <div style={styles.cardHeader}>
-
-                  <div style={styles.cardHeaderIcon}>
-                    <FaGraduationCap
-                      size={16}
-                      color="#ffffff"
-                    />
+                {/* Left: Subject Name */}
+                <div style={styles.ribbonSubjectInfo}>
+                  <div
+                    style={{
+                      ...styles.subjectIconCircle,
+                      background: `${rowAccent}14`,
+                      color: rowAccent
+                    }}
+                  >
+                    <FaGraduationCap size={15} />
                   </div>
 
-                  <h3 style={styles.subName}>
-                    {subject.toUpperCase()}
-                  </h3>
-
+                  <div>
+                    <h3 style={styles.subName}>{subject.toUpperCase()}</h3>
+                    <span style={styles.subPhaseCaption}>
+                      Examination: {examType}
+                    </span>
+                  </div>
                 </div>
 
-                {/* OPTIONS */}
-
-                <div style={styles.optionsList}>
-
-                  <OptionItem
-                    icon={
-                      <FaCalendarCheck
-                        size={12}
-                      />
-                    }
+                {/* Right: Full Label Score Pills + Total + Breakdown Button */}
+                <div
+                  className="ribbon-scores-wrap"
+                  style={styles.ribbonScoresWrap}
+                >
+                  <ScoreBadge
+                    icon={<FaCalendarCheck size={11} />}
                     label="Attendance"
                     value={
-                      m?.attendance_marks !==
-                        undefined &&
+                      m?.attendance_marks !== undefined &&
                       m?.attendance_marks !== null
                         ? `${m.attendance_marks} / 5`
                         : null
                     }
+                    accent="#17a325"
+                    bg="#ecfdf5"
                   />
 
-                  <OptionItem
-                    icon={
-                      <FaTasks size={12} />
-                    }
+                  <ScoreBadge
+                    icon={<FaTasks size={11} />}
                     label="Task Score"
                     value={
-                      m?.task !== undefined &&
-                      m?.task !== null
+                      m?.task !== undefined && m?.task !== null
                         ? `${m.task}`
                         : null
                     }
+                    accent="#3a6339"
+                    bg="#eff6ff"
                   />
 
-                  <OptionItem
-                    icon={
-                      <FaSmile size={12} />
-                    }
+                  <ScoreBadge
+                    icon={<FaSmile size={11} />}
                     label="Behaviour"
                     value={
-                      m?.behaviour !== undefined &&
-                      m?.behaviour !== null
+                      m?.behaviour !== undefined && m?.behaviour !== null
                         ? `${m.behaviour}`
                         : null
                     }
+                    accent="#0f766e"
+                    bg="#f0fdfa"
                   />
 
-                  <OptionItem
-                    icon={
-                      <FaMicrophoneAlt
-                        size={12}
-                      />
-                    }
+                  <ScoreBadge
+                    icon={<FaMicrophoneAlt size={11} />}
                     label="Viva Voce"
                     value={
-                      m?.viva_marks !==
-                        undefined &&
-                      m?.viva_marks !== null
+                      m?.viva_marks !== undefined && m?.viva_marks !== null
                         ? `${m.viva_marks}`
                         : null
                     }
+                    accent="#2b2386"
+                    bg="#eef2ff"
                   />
 
-                  <OptionItem
-                    icon={
-                      <FaChartBar
-                        size={12}
-                      />
-                    }
-                    label="Overall Total"
-                    value={
-                      calculatedInternalTotal !==
-                      null
-                        ? `${calculatedInternalTotal} / 25`
-                        : null
-                    }
-                    highlight={true}
-                  />
+                  <div
+                    style={{
+                      ...styles.overallTotalPill,
+                      background:
+                        calculatedInternalTotal !== null
+                          ? rowAccent
+                          : "#edd884",
+                      color:
+                        calculatedInternalTotal !== null
+                          ? "#fefffe"
+                          : "#b45309",
+                      border:
+                        calculatedInternalTotal !== null
+                          ? `1px solid ${rowAccent}`
+                          : "1px solid #fde68a"
+                    }}
+                  >
+                    <FaChartBar size={11} />
+                    <span>
+                      {calculatedInternalTotal !== null
+                        ? `Overall Total: ${calculatedInternalTotal} / 25`
+                        : "Evaluation Pending"}
+                    </span>
+                  </div>
 
+                  <button
+                    style={{
+                      ...styles.viewBtn,
+                      color: rowAccent,
+                      borderColor: `${rowAccent}44`,
+                      background: `${rowAccent}0d`
+                    }}
+                    onClick={() =>
+                      setSelectedSubjectModal({
+                        subject: subject.toUpperCase(),
+                        marks: m,
+                        total: calculatedInternalTotal,
+                        accent: rowAccent
+                      })
+                    }
+                  >
+                    <span>Details</span>
+                    <FaChevronRight size={9} />
+                  </button>
                 </div>
-
-                {/* BUTTON */}
-
-                <button
-                  style={styles.viewBtn}
-                  onClick={() =>
-                    alert(
-                      `Detailed breakdown for ${subject.toUpperCase()} - ${examType}`
-                    )
-                  }
-                >
-
-                  <span>
-                    Detailed Analytics
-                  </span>
-
-                  <FaChevronRight size={9} />
-
-                </button>
-
               </div>
             );
           })}
-
         </div>
       )}
 
-      {/* FOOTER */}
+      {/* ==================================================
+          SUBJECT BREAKDOWN MODAL
+      ================================================== */}
+      {selectedSubjectModal && (
+        <div
+          style={styles.modalOverlay}
+          onClick={() => setSelectedSubjectModal(null)}
+        >
+          <div style={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+            <div
+              style={{
+                ...styles.modalHeader,
+                background: selectedSubjectModal.accent
+              }}
+            >
+              <div>
+                <span style={styles.modalExamTag}>{examType}</span>
+                <h3 style={styles.modalTitle}>
+                  {selectedSubjectModal.subject}
+                </h3>
+              </div>
 
+              <button
+                style={styles.modalCloseBtn}
+                onClick={() => setSelectedSubjectModal(null)}
+              >
+                <FaTimes size={13} />
+              </button>
+            </div>
+
+            <div style={styles.modalBody}>
+              <ModalRow
+                label="Attendance"
+                value={
+                  selectedSubjectModal.marks?.attendance_marks !== undefined &&
+                  selectedSubjectModal.marks?.attendance_marks !== null
+                    ? `${selectedSubjectModal.marks.attendance_marks} / 5`
+                    : "Pending"
+                }
+              />
+              <ModalRow
+                label="Task Score"
+                value={
+                  selectedSubjectModal.marks?.task !== undefined &&
+                  selectedSubjectModal.marks?.task !== null
+                    ? `${selectedSubjectModal.marks.task}`
+                    : "Pending"
+                }
+              />
+              <ModalRow
+                label="Behaviour"
+                value={
+                  selectedSubjectModal.marks?.behaviour !== undefined &&
+                  selectedSubjectModal.marks?.behaviour !== null
+                    ? `${selectedSubjectModal.marks.behaviour}`
+                    : "Pending"
+                }
+              />
+              <ModalRow
+                label="Viva Voce"
+                value={
+                  selectedSubjectModal.marks?.viva_marks !== undefined &&
+                  selectedSubjectModal.marks?.viva_marks !== null
+                    ? `${selectedSubjectModal.marks.viva_marks}`
+                    : "Pending"
+                }
+              />
+              <ModalRow
+                label="Overall Total"
+                value={
+                  selectedSubjectModal.total !== null
+                    ? `${selectedSubjectModal.total} / 25`
+                    : "Pending"
+                }
+                isTotal
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================
+          FOOTER
+      ================================================== */}
       <div style={styles.footerNote}>
         <p>
-          Smart Student Management System
-          &copy; 2026 &bull; All Rights Reserved
+          Smart Student Management System &copy; 2026 &bull; All Rights Reserved
         </p>
       </div>
-
     </div>
   );
 };
 
-
 // ==================================================
-// REUSABLE OPTION ITEM
+// REUSABLE SCORE BADGE (FULL LABELS)
 // ==================================================
-const OptionItem = ({
-  icon,
-  label,
-  value,
-  highlight
-}) => (
+const ScoreBadge = ({ icon, label, value, accent, bg }) => {
+  const hasVal = value !== null && value !== undefined;
 
-  <div
-    style={{
-      ...styles.optionRow,
-      background: highlight
-        ? "#eff6ff"
-        : "#f8fafc",
-      borderColor: highlight
-        ? "#bfdbfe"
-        : "#f1f5f9"
-    }}
-  >
-
-    <div style={styles.optionRowLeft}>
-
-      <span style={styles.iconBox}>
-        {icon}
-      </span>
-
-      <span
-        style={{
-          ...styles.optLabel,
-          color: highlight
-            ? "#1e40af"
-            : "#334155"
-        }}
-      >
-        {label}
-      </span>
-
-    </div>
-
-    <span
+  return (
+    <div
       style={{
-        ...styles.optValue,
-
-        color:
-          value !== null &&
-          value !== undefined
-            ? highlight
-              ? "#1d4ed8"
-              : "#0f172a"
-            : "#d97706",
-
-        background:
-          value !== null &&
-          value !== undefined
-            ? highlight
-              ? "#dbeafe"
-              : "#f1f5f9"
-            : "#fffbeb",
-
-        border:
-          value !== null &&
-          value !== undefined
-            ? highlight
-              ? "1px solid #93c5fd"
-              : "1px solid #e2e8f0"
-            : "1px solid #fde68a"
+        ...styles.scoreBadge,
+        background: hasVal ? bg : "#fffbeb",
+        borderColor: hasVal ? `${accent}33` : "#fde68a"
       }}
     >
-      {value !== null &&
-      value !== undefined
-        ? value
-        : "Pending"}
-    </span>
+      <span style={{ color: hasVal ? accent : "#b45309", display: "flex" }}>
+        {icon}
+      </span>
+      <span style={styles.scoreBadgeLabel}>{label}:</span>
+      <span
+        style={{
+          ...styles.scoreBadgeValue,
+          color: hasVal ? accent : "#b45309"
+        }}
+      >
+        {hasVal ? value : "Pending"}
+      </span>
+    </div>
+  );
+};
 
+const ModalRow = ({ label, value, isTotal }) => (
+  <div
+    style={{
+      ...styles.modalRow,
+      background: isTotal ? "#f1f5f9" : "#f8fafc",
+      fontWeight: isTotal ? "800" : "600"
+    }}
+  >
+    <span style={{ color: "#334155" }}>{label}</span>
+    <span style={{ color: "#0f172a" }}>{value}</span>
   </div>
 );
 
-
 // ==================================================
-// STYLES
+// STYLES (WHITE CANVAS, DARK BLUE & EMERALD ACCENTS)
 // ==================================================
 const styles = {
-
   pageContainer: {
-    padding: "25px 30px",
-    background:
-      "linear-gradient(135deg, #f1f5f9 0%, #cbd5e1 100%)",
+    padding: "22px 28px",
+    background: "#ffffff",
     minHeight: "100vh",
-    fontFamily:
-      "'Inter', system-ui, -apple-system, sans-serif",
-    boxSizing: "border-box"
+    fontFamily: "'Inter', system-ui, -apple-system, sans-serif",
+    boxSizing: "border-box",
+    color: "#0f172a"
   },
 
   topHeaderBanner: {
-    background: "#ffffff",
     borderRadius: "14px",
-    padding: "16px 22px",
-    boxShadow:
-      "0 4px 15px -3px rgba(0, 0, 0, 0.05)",
-    marginBottom: "20px",
-    border:
-      "1px solid rgba(226, 232, 240, 0.8)"
+    padding: "18px 22px",
+    color: "#ffffff",
+    marginBottom: "16px",
+    boxShadow: "0 8px 22px rgba(15, 23, 42, 0.14)"
   },
 
   brandTitleRow: {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: "12px",
-    borderBottom:
-      "1px solid #f1f5f9",
-    paddingBottom: "10px"
+    flexWrap: "wrap",
+    gap: "10px",
+    marginBottom: "14px",
+    borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+    paddingBottom: "11px"
   },
 
   brandGroup: {
     display: "flex",
     alignItems: "center",
-    gap: "10px"
+    gap: "10px",
+    flexWrap: "wrap"
   },
 
   brandLogoIcon: {
-    background: "#2563eb",
+    background: "rgba(255, 255, 255, 0.16)",
     padding: "6px",
     borderRadius: "8px",
     display: "flex",
@@ -881,8 +875,51 @@ const styles = {
     margin: 0,
     fontSize: "20px",
     fontWeight: "900",
-    color: "#0f172a",
+    color: "#ffffff",
     letterSpacing: "-0.02em"
+  },
+
+  activeExamHeaderBadge: {
+    background: "rgba(255, 255, 255, 0.18)",
+    border: "1px solid rgba(255, 255, 255, 0.32)",
+    color: "#ffffff",
+    padding: "4px 12px",
+    borderRadius: "999px",
+    fontSize: "11px",
+    fontWeight: "800",
+    letterSpacing: "0.3px"
+  },
+
+  headerBadgesRight: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    flexWrap: "wrap"
+  },
+
+  sessionBadge: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    background: "rgba(15, 23, 42, 0.28)",
+    padding: "4px 10px",
+    borderRadius: "16px",
+    fontSize: "11px",
+    fontWeight: "700",
+    color: "#fef3c7"
+  },
+
+  portalSecurityBadge: {
+    display: "flex",
+    alignItems: "center",
+    gap: "5px",
+    background: "rgba(6, 78, 59, 0.45)",
+    border: "1px solid rgba(110, 231, 183, 0.3)",
+    padding: "4px 10px",
+    borderRadius: "16px",
+    fontSize: "11px",
+    fontWeight: "700",
+    color: "#d1fae5"
   },
 
   bannerContent: {
@@ -890,7 +927,7 @@ const styles = {
     justifyContent: "space-between",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: "12px"
+    gap: "14px"
   },
 
   bannerLeft: {
@@ -903,100 +940,95 @@ const styles = {
     width: "44px",
     height: "44px",
     borderRadius: "50%",
-    background: "#eff6ff",
+    background: "rgba(255, 255, 255, 0.15)",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    border: "2px solid #bfdbfe"
+    border: "1px solid rgba(255, 255, 255, 0.3)"
   },
 
   welcomeText: {
-    margin: "0 0 2px 0",
-    fontSize: "16px",
-    fontWeight: "700",
-    color: "#0f172a",
-    letterSpacing: "-0.01em"
+    margin: "0 0 3px 0",
+    fontSize: "17px",
+    fontWeight: "800",
+    color: "#ffffff"
   },
 
   rollText: {
     margin: 0,
     fontSize: "12px",
-    color: "#64748b",
+    color: "rgba(255, 255, 255, 0.88)",
     fontWeight: "500"
   },
 
-  sessionBadge: {
+  headerMetricsStrip: {
     display: "flex",
     alignItems: "center",
-    gap: "6px",
-    background: "#fffbeb",
-    border: "1px solid #fef3c7",
-    padding: "4px 10px",
-    borderRadius: "16px",
-    fontSize: "11px",
-    fontWeight: "700",
-    color: "#b45309"
+    gap: "14px",
+    background: "rgba(255, 255, 255, 0.13)",
+    border: "1px solid rgba(255, 255, 255, 0.24)",
+    borderRadius: "12px",
+    padding: "8px 16px"
   },
 
-  portalSecurityBadge: {
+  metricCell: {
     display: "flex",
-    alignItems: "center",
-    gap: "5px",
-    background: "#f0fdf4",
-    border: "1px solid #d1fae5",
-    padding: "4px 10px",
-    borderRadius: "16px",
-    fontSize: "11px",
-    fontWeight: "700",
-    color: "#065f46"
+    flexDirection: "column",
+    alignItems: "center"
   },
 
-  headerContainer: {
+  metricValue: {
+    fontSize: "14px",
+    fontWeight: "800",
+    color: "#ffffff"
+  },
+
+  metricLabel: {
+    fontSize: "10px",
+    color: "rgba(255, 255, 255, 0.85)",
+    marginTop: "2px"
+  },
+
+  metricDivider: {
+    width: "1px",
+    height: "24px",
+    background: "rgba(255, 255, 255, 0.25)"
+  },
+
+  filterToolbar: {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: "20px",
+    marginBottom: "14px",
     flexWrap: "wrap",
-    gap: "15px",
-    background: "#ffffff",
-    padding: "16px 22px",
-    borderRadius: "14px",
-    boxShadow:
-      "0 4px 10px -2px rgba(0, 0, 0, 0.03)",
-    border: "1px solid #e2e8f0"
+    gap: "12px",
+    padding: "6px 2px"
   },
 
-  mainTitle: {
-    color: "#0f172a",
-    margin: 0,
-    borderLeft: "4px solid #2563eb",
-    paddingLeft: "10px",
-    fontSize: "17px",
+  examPillsRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    flexWrap: "wrap"
+  },
+
+  examPillBtn: {
+    padding: "6px 14px",
+    borderRadius: "999px",
+    border: "1px solid #cbd5e1",
+    fontSize: "11px",
     fontWeight: "800",
-    letterSpacing: "-0.01em"
-  },
-
-  subTitle: {
-    color: "#64748b",
-    margin: "3px 0 0 14px",
-    fontSize: "12px",
-    fontWeight: "500"
+    cursor: "pointer"
   },
 
   examSelectorBox: {
     display: "flex",
     alignItems: "center",
     background: "#f8fafc",
-    padding: "6px 10px",
-    borderRadius: "10px",
+    padding: "6px 12px",
+    borderRadius: "999px",
     border: "1px solid #cbd5e1",
     gap: "8px"
-  },
-
-  filterIconWrapper: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center"
   },
 
   selectorLabel: {
@@ -1006,238 +1038,165 @@ const styles = {
   },
 
   dropdown: {
-    padding: "5px 10px",
-    borderRadius: "6px",
-    border: "1px solid #94a3b8",
-    background: "#ffffff",
-    fontWeight: "700",
-    color: "#1e3a8a",
+    border: "none",
+    background: "transparent",
+    fontWeight: "800",
     cursor: "pointer",
     outline: "none",
     fontSize: "12px"
   },
 
-  // ==================================================
-  // DOCUMENT STYLES
-  // ==================================================
-
   documentsSection: {
-    background: "#ffffff",
-    borderRadius: "14px",
-    padding: "18px 20px",
-    marginBottom: "20px",
-    border: "1px solid #e2e8f0",
-    boxShadow:
-      "0 5px 15px rgba(0,0,0,0.03)"
+    background: "#f8fafc",
+    borderRadius: "12px",
+    padding: "14px 18px",
+    marginBottom: "16px",
+    border: "1px solid #e2e8f0"
   },
 
   documentsHeader: {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: "15px",
+    marginBottom: "12px",
     flexWrap: "wrap",
-    gap: "10px"
+    gap: "8px"
+  },
+
+  documentsTitleGroup: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px"
   },
 
   documentsMainTitle: {
     margin: 0,
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-    fontSize: "16px",
+    fontSize: "14px",
     color: "#0f172a",
     fontWeight: "800"
-  },
-
-  documentsSubTitle: {
-    margin: "4px 0 0 24px",
-    fontSize: "11px",
-    color: "#64748b"
-  },
-
-  examBadge: {
-    background: "#eff6ff",
-    border: "1px solid #bfdbfe",
-    color: "#1d4ed8",
-    padding: "5px 12px",
-    borderRadius: "15px",
-    fontSize: "10px",
-    fontWeight: "800"
-  },
-
-  documentsGrid: {
-    display: "grid",
-    gridTemplateColumns:
-      "repeat(auto-fit, minmax(280px, 1fr))",
-    gap: "12px"
-  },
-
-  documentCard: {
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-    padding: "13px",
-    borderRadius: "10px",
-    border: "1px solid #e2e8f0",
-    background: "#f8fafc"
-  },
-
-  documentIcon: {
-    width: "42px",
-    height: "42px",
-    minWidth: "42px",
-    borderRadius: "10px",
-    background: "#ffffff",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    border: "1px solid #e2e8f0"
-  },
-
-  documentContent: {
-    flex: 1,
-    minWidth: 0
-  },
-
-  documentTitle: {
-    margin: 0,
-    fontSize: "13px",
-    fontWeight: "800",
-    color: "#0f172a"
-  },
-
-  documentDescription: {
-    margin: "3px 0",
-    fontSize: "10px",
-    color: "#64748b",
-    lineHeight: "1.4"
-  },
-
-  uploadedDate: {
-    display: "flex",
-    alignItems: "center",
-    gap: "4px",
-    fontSize: "9px",
-    color: "#94a3b8"
-  },
-
-  documentActions: {
-    display: "flex",
-    alignItems: "center",
-    gap: "5px"
-  },
-
-  viewDocumentBtn: {
-    display: "flex",
-    alignItems: "center",
-    gap: "5px",
-    border: "none",
-    background: "#2563eb",
-    color: "#ffffff",
-    padding: "7px 10px",
-    borderRadius: "6px",
-    fontSize: "10px",
-    fontWeight: "700",
-    cursor: "pointer"
-  },
-
-  downloadBtn: {
-    width: "28px",
-    height: "28px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: "#ecfdf5",
-    color: "#059669",
-    border: "1px solid #a7f3d0",
-    borderRadius: "6px",
-    textDecoration: "none"
-  },
-
-  pendingDocument: {
-    fontSize: "9px",
-    color: "#d97706",
-    background: "#fffbeb",
-    border: "1px solid #fde68a",
-    padding: "5px 7px",
-    borderRadius: "5px",
-    fontWeight: "700"
-  },
-
-  documentLoading: {
-    textAlign: "center",
-    padding: "20px",
-    color: "#64748b",
-    fontSize: "12px",
-    fontWeight: "600"
-  },
-
-  // ==================================================
-  // EXISTING STYLES
-  // ==================================================
-
-  timeTableBox: {
-    background:
-      "linear-gradient(135deg, #ffffff 0%, #ecfdf5 100%)",
-    padding: "14px 20px",
-    borderRadius: "14px",
-    marginBottom: "20px",
-    borderLeft: "5px solid #059669",
-    boxShadow:
-      "0 4px 10px rgba(5, 150, 105, 0.03)",
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: "12px",
-    border: "1px solid #d1fae5"
-  },
-
-  timeTableInner: {
-    display: "flex",
-    alignItems: "flex-start",
-    gap: "12px"
-  },
-
-  timeTableIconWrapper: {
-    background: "#d1fae5",
-    padding: "8px",
-    borderRadius: "10px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center"
-  },
-
-  timeTableTitle: {
-    margin: "0 0 2px 0",
-    fontSize: "13px",
-    fontWeight: "700",
-    color: "#065f46"
-  },
-
-  timeTableDesc: {
-    fontSize: "12px",
-    color: "#047857",
-    margin: 0,
-    fontWeight: "500"
   },
 
   statusPill: {
     display: "flex",
     alignItems: "center",
     gap: "5px",
-    background: "#ffffff",
+    background: "#ecfdf5",
     padding: "4px 10px",
-    borderRadius: "16px",
+    borderRadius: "999px",
     border: "1px solid #a7f3d0",
     fontSize: "11px",
     fontWeight: "700",
     color: "#065f46"
   },
 
+  documentsRow: {
+    display: "flex",
+    gap: "12px",
+    flexWrap: "wrap"
+  },
+
+  docStripItem: {
+    flex: "1 1 280px",
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+    background: "#ffffff",
+    padding: "10px 14px",
+    borderRadius: "10px",
+    borderTop: "1px solid #e2e8f0",
+    borderRight: "1px solid #e2e8f0",
+    borderBottom: "1px solid #e2e8f0"
+  },
+
+  docStripLeft: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    minWidth: 0
+  },
+
+  docIconWrap: {
+    width: "34px",
+    height: "34px",
+    minWidth: "34px",
+    borderRadius: "8px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+
+  docTitle: {
+    fontSize: "13px",
+    fontWeight: "800",
+    color: "#0f172a"
+  },
+
+  docDesc: {
+    fontSize: "11px",
+    color: "#64748b",
+    marginTop: "2px"
+  },
+
+  docDate: {
+    display: "flex",
+    alignItems: "center",
+    gap: "4px",
+    fontSize: "10px",
+    color: "#94a3b8",
+    marginTop: "2px"
+  },
+
+  docActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px"
+  },
+
+  viewDocBtn: {
+    display: "flex",
+    alignItems: "center",
+    gap: "5px",
+    border: "none",
+    color: "#ffffff",
+    padding: "6px 10px",
+    borderRadius: "6px",
+    fontSize: "11px",
+    fontWeight: "700",
+    cursor: "pointer"
+  },
+
+  downloadDocBtn: {
+    width: "28px",
+    height: "28px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    background: "#ffffff",
+    border: "1px solid",
+    borderRadius: "6px",
+    textDecoration: "none"
+  },
+
+  notAvailableTag: {
+    fontSize: "11px",
+    color: "#92400e",
+    background: "#fffbeb",
+    border: "1px solid #fde68a",
+    padding: "4px 9px",
+    borderRadius: "6px",
+    fontWeight: "700"
+  },
+
+  documentLoading: {
+    padding: "12px",
+    color: "#64748b",
+    fontSize: "12px",
+    fontWeight: "600"
+  },
+
   loaderContainer: {
-    height: "35vh",
+    height: "30vh",
     display: "flex",
     flexDirection: "column",
     justifyContent: "center",
@@ -1246,10 +1205,9 @@ const styles = {
   },
 
   spinner: {
-    width: "36px",
-    height: "36px",
+    width: "34px",
+    height: "34px",
     border: "3px solid #e2e8f0",
-    borderTop: "3px solid #2563eb",
     borderRadius: "50%",
     animation: "spin 0.8s linear infinite"
   },
@@ -1261,165 +1219,201 @@ const styles = {
   },
 
   noDataContainer: {
-    background: "#ffffff",
-    maxWidth: "400px",
-    margin: "40px auto",
-    padding: "30px 20px",
-    borderRadius: "16px",
+    background: "#f8fafc",
+    padding: "32px 20px",
+    borderRadius: "12px",
     textAlign: "center",
-    boxShadow:
-      "0 10px 15px -3px rgba(0, 0, 0, 0.04)",
-    border: "1px solid #e2e8f0"
-  },
-
-  noDataIconBox: {
-    width: "60px",
-    height: "60px",
-    background: "#f1f5f9",
-    borderRadius: "50%",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    margin: "0 auto 14px auto"
+    border: "1px dashed #cbd5e1"
   },
 
   noDataTitle: {
     color: "#0f172a",
-    margin: "0 0 8px 0",
-    fontSize: "16px",
-    fontWeight: "700"
+    margin: "10px 0 6px 0",
+    fontSize: "15px",
+    fontWeight: "800"
   },
 
   noDataText: {
     color: "#64748b",
     fontSize: "12px",
-    margin: 0,
-    lineHeight: "1.5",
-    fontWeight: "500"
+    margin: 0
   },
 
-  courseGrid: {
-    display: "grid",
-    gridTemplateColumns:
-      "repeat(auto-fill, minmax(280px, 1fr))",
-    gap: "18px"
-  },
-
-  subjectCard: {
-    background: "#ffffff",
-    borderRadius: "14px",
-    padding: "16px",
-    boxShadow:
-      "0 6px 15px -3px rgba(0, 0, 0, 0.04)",
-    border: "1px solid #e2e8f0",
+  ribbonList: {
     display: "flex",
     flexDirection: "column",
-    justifyContent: "space-between",
-    transition: "transform 0.2s ease"
+    gap: "10px"
   },
 
-  cardHeader: {
-    background:
-      "linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%)",
-    padding: "10px 14px",
+  subjectRibbon: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    padding: "13px 16px",
     borderRadius: "10px",
+    background: "#ffffff",
+    borderTop: "1px solid #e2e8f0",
+    borderRight: "1px solid #e2e8f0",
+    borderBottom: "1px solid #e2e8f0",
+    boxShadow: "0 2px 6px rgba(15, 23, 42, 0.03)"
+  },
+
+  ribbonSubjectInfo: {
     display: "flex",
     alignItems: "center",
-    gap: "10px",
-    marginBottom: "12px",
-    boxShadow:
-      "0 2px 4px rgba(37, 99, 235, 0.1)"
+    gap: "12px"
   },
 
-  cardHeaderIcon: {
-    background:
-      "rgba(255, 255, 255, 0.15)",
-    padding: "6px",
-    borderRadius: "6px",
+  subjectIconCircle: {
+    width: "36px",
+    height: "36px",
+    borderRadius: "50%",
     display: "flex",
     alignItems: "center",
     justifyContent: "center"
   },
 
   subName: {
-    color: "#ffffff",
     margin: 0,
-    fontSize: "13px",
-    fontWeight: "700",
-    letterSpacing: "0.3px"
+    fontSize: "14px",
+    fontWeight: "800",
+    color: "#0f172a",
+    letterSpacing: "0.2px"
   },
 
-  optionsList: {
+  subPhaseCaption: {
+    fontSize: "11px",
+    color: "#64748b",
+    fontWeight: "500"
+  },
+
+  ribbonScoresWrap: {
     display: "flex",
-    flexDirection: "column",
+    alignItems: "center",
     gap: "8px",
-    marginBottom: "14px"
+    flexWrap: "wrap"
   },
 
-  optionRow: {
-    display: "flex",
+  scoreBadge: {
+    display: "inline-flex",
     alignItems: "center",
-    justifyContent: "space-between",
-    padding: "8px 10px",
-    borderRadius: "8px",
-    border: "1px solid #f1f5f9"
+    gap: "5px",
+    padding: "5px 10px",
+    borderRadius: "999px",
+    border: "1px solid"
   },
 
-  optionRowLeft: {
-    display: "flex",
-    alignItems: "center",
-    gap: "8px"
-  },
-
-  iconBox: {
-    color: "#2563eb",
-    display: "flex",
-    alignItems: "center",
-    background: "#eff6ff",
-    padding: "5px",
-    borderRadius: "5px"
-  },
-
-  optLabel: {
-    fontSize: "12px",
+  scoreBadgeLabel: {
+    fontSize: "11px",
     fontWeight: "600",
-    color: "#334155"
+    color: "#475569"
   },
 
-  optValue: {
+  scoreBadgeValue: {
     fontSize: "12px",
-    fontWeight: "700",
-    padding: "3px 8px",
-    borderRadius: "5px"
+    fontWeight: "800"
+  },
+
+  overallTotalPill: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    padding: "6px 12px",
+    borderRadius: "999px",
+    fontSize: "12px",
+    fontWeight: "800"
   },
 
   viewBtn: {
-    width: "100%",
-    padding: "9px",
-    background:
-      "linear-gradient(135deg, #059669 0%, #10b981 100%)",
-    color: "#ffffff",
-    border: "none",
-    borderRadius: "8px",
-    fontWeight: "700",
-    cursor: "pointer",
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "5px",
+    padding: "6px 11px",
+    borderRadius: "999px",
+    border: "1px solid",
+    fontSize: "11px",
+    fontWeight: "800",
+    cursor: "pointer"
+  },
+
+  modalOverlay: {
+    position: "fixed",
+    inset: 0,
+    background: "rgba(15, 23, 42, 0.5)",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    gap: "6px",
-    fontSize: "12px",
-    boxShadow:
-      "0 2px 4px rgba(5, 150, 105, 0.15)"
+    zIndex: 1000,
+    padding: "16px"
+  },
+
+  modalBox: {
+    width: "100%",
+    maxWidth: "380px",
+    background: "#ffffff",
+    borderRadius: "14px",
+    overflow: "hidden",
+    boxShadow: "0 18px 32px rgba(15, 23, 42, 0.24)"
+  },
+
+  modalHeader: {
+    padding: "14px 18px",
+    color: "#ffffff",
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center"
+  },
+
+  modalExamTag: {
+    fontSize: "10px",
+    fontWeight: "800",
+    background: "rgba(255, 255, 255, 0.22)",
+    padding: "2px 8px",
+    borderRadius: "999px"
+  },
+
+  modalTitle: {
+    margin: "5px 0 0 0",
+    fontSize: "16px",
+    fontWeight: "800"
+  },
+
+  modalCloseBtn: {
+    background: "rgba(255, 255, 255, 0.22)",
+    border: "none",
+    color: "#ffffff",
+    width: "28px",
+    height: "28px",
+    borderRadius: "50%",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    cursor: "pointer"
+  },
+
+  modalBody: {
+    padding: "14px 18px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px"
+  },
+
+  modalRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    padding: "9px 12px",
+    borderRadius: "8px",
+    fontSize: "13px"
   },
 
   footerNote: {
     textAlign: "center",
-    marginTop: "30px",
+    marginTop: "28px",
     color: "#64748b",
     fontSize: "11px",
     fontWeight: "500",
-    borderTop: "1px solid #cbd5e1",
-    paddingTop: "15px"
+    borderTop: "1px solid #e2e8f0",
+    paddingTop: "14px"
   }
 };
 
