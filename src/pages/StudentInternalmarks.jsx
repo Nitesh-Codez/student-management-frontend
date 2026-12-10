@@ -599,16 +599,19 @@ const InternalMarksSheet = () => {
 
                   // Attendance
 
-                  const attendanceRes =
-                    await api.get(
-                      "/api/new-marks/attendance/current-marks",
-                      {
-                        params: {
-                          studentId:
-                            student.studentId,
-                        },
-                      }
-                    );
+                 
+const attendanceRes =
+  await api.get(
+    "/api/new-marks/attendance/current-marks",
+    {
+      params: {
+        studentId: student.studentId,
+        session: session,
+        examType: examType,
+      },
+    }
+  );
+
 
                   if (
                     attendanceRes.data
