@@ -600,31 +600,41 @@ const InternalMarksSheet = () => {
                   // Attendance
 
                  
-const attendanceRes =
-  await api.get(
-    "/api/new-marks/attendance/current-marks",
-    {
-      params: {
-        studentId: student.studentId,
-        session: session,
-        examType: examType,
-      },
-    }
-  );
 
+const attendanceRes = await api.get(
+  "/api/new-marks/attendance/current-marks",
+  {
+    params: {
+      studentId: student.studentId,
+      session,
+      examType,
+    },
+  }
+);
 
-                  if (
-                    attendanceRes.data
-                      .success
-                  ) {
+if (attendanceRes.data.success) {
+  const normalizeSubject = (name) =>
+    String(name || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
 
-                    student.attendance =
-                      attendanceRes
-                        .data
-                        .attendanceMarks ||
-                      0;
+  const subjectAttendance =
+    attendanceRes.data.subjectMarks?.find(
+      (item) =>
+        normalizeSubject(item.subjectCode) ===
+        normalizeSubject(subject)
+    );
 
-                  }
+  student.attendance =
+    Number(subjectAttendance?.attendanceMarks) || 0;
+
+  student.attendancePercentage =
+    Number(subjectAttendance?.percentage) || 0;
+
+  student.attendanceTotal =
+    Number(subjectAttendance?.total) || 0;
+}
+
 
                   // Existing Marks
 
@@ -730,55 +740,33 @@ const attendanceRes =
         // CALCULATE OBTAINED
         // ------------------------------------------
 
-        list =
-          list.map(
-            (student) => {
+     // ------------------------------------------
+// CALCULATE OBTAINED
+// ------------------------------------------
 
-              const attendance =
-                Number(
-                  student.attendance
-                ) || 0;
+// ------------------------------------------
+// CALCULATE OBTAINED
+// ------------------------------------------
 
-              if (attendance < 1) {
+list = list.map((student) => {
 
-                return {
-                  ...student,
+  const attendance =
+    Number(student.attendance) || 0;
 
-                  task: 0,
+  const obtained =
+    Number(student.task || 0) +
+    Number(student.viva || 0) +
+    Number(student.behaviour || 0) +
+    attendance;
 
-                  viva: 0,
+  return {
+    ...student,
+    obtained,
+  };
 
-                  behaviour: 0,
+});
 
-                  obtained: 0,
-                };
-
-              }
-
-              const obtained =
-                Number(
-                  student.task || 0
-                ) +
-
-                Number(
-                  student.viva || 0
-                ) +
-
-                Number(
-                  student.behaviour || 0
-                ) +
-
-                attendance;
-
-              return {
-                ...student,
-                obtained,
-              };
-
-            }
-          );
-
-        setMarksData(list);
+setMarksData(list);
 
       } catch (error) {
 
@@ -817,64 +805,21 @@ const attendanceRes =
   // HANDLE MARK CHANGE
   // ==================================================
 
-  const handleChange = (
-    i,
-    field,
-    value
-  ) => {
+const handleChange = (i, field, value) => {
 
-    const updated =
-      [...marksData];
+  const updated = [...marksData];
 
-    if (
-      Number(
-        updated[i].attendance
-      ) < 1
-    ) {
+  updated[i][field] = value;
+  updated[i].isSaved = false;
 
-      updated[i].task = 0;
+  updated[i].obtained =
+    Number(updated[i].task || 0) +
+    Number(updated[i].viva || 0) +
+    Number(updated[i].behaviour || 0) +
+    Number(updated[i].attendance || 0);
 
-      updated[i].viva = 0;
-
-      updated[i].behaviour = 0;
-
-      updated[i].obtained = 0;
-
-      setMarksData(updated);
-
-      return;
-    }
-
-    updated[i][field] =
-      value;
-
-    updated[i].isSaved =
-      false;
-
-    const obtained =
-      Number(
-        updated[i].task || 0
-      ) +
-
-      Number(
-        updated[i].viva || 0
-      ) +
-
-      Number(
-        updated[i].behaviour || 0
-      ) +
-
-      Number(
-        updated[i].attendance || 0
-      );
-
-    updated[i].obtained =
-      obtained;
-
-    setMarksData(updated);
-
-  };
-
+  setMarksData(updated);
+};
   // ==================================================
   // SAVE / UPDATE MARKS
   // ==================================================
@@ -912,29 +857,13 @@ const attendanceRes =
 
       theoryMarks: 0,
 
-      vivaMarks:
-        attendance < 1
-          ? 0
-          : Number(
-              student.viva || 0
-            ),
+     vivaMarks: Number(student.viva || 0),
 
-      behaviour:
-        attendance < 1
-          ? 0
-          : Number(
-              student.behaviour || 0
-            ),
+behaviour: Number(student.behaviour || 0),
 
-      attendanceMarks:
-        attendance,
+attendanceMarks: attendance,
 
-      task:
-        attendance < 1
-          ? 0
-          : Number(
-              student.task || 0
-            ),
+task: Number(student.task || 0),
 
       totalMarks:
         Number(globalTotal),
@@ -1724,9 +1653,7 @@ const attendanceRes =
                             value={
                               s.task
                             }
-                            disabled={
-                              absent
-                            }
+                            
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1746,9 +1673,7 @@ const attendanceRes =
                             value={
                               s.viva
                             }
-                            disabled={
-                              absent
-                            }
+                           
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1768,9 +1693,7 @@ const attendanceRes =
                             value={
                               s.behaviour
                             }
-                            disabled={
-                              absent
-                            }
+                            
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1784,8 +1707,13 @@ const attendanceRes =
                         </td>
 
                         <td>
-                          {s.attendance}
-                        </td>
+                       
+  {s.attendance}
+  <br />
+  <small>
+    {s.attendancePercentage || 0}%
+  </small>
+</td>
 
                         <td className="obtained">
                           {s.obtained}
@@ -1805,10 +1733,7 @@ const attendanceRes =
                                 i
                               )
                             }
-                            disabled={
-                              saving ||
-                              absent
-                            }
+                            disabled={saving}
                             style={{
                               backgroundColor:
                                 s.isSaved
