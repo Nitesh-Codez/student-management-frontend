@@ -178,6 +178,27 @@ const InternalMarksSheet = () => {
     useState(false);
 
   // ==================================================
+  // HELPER: CHECK DEBARRED (ATTENDANCE === 0)
+  // ==================================================
+
+  const isStudentDebarred = (student) => {
+    return Number(student?.attendance ?? 0) === 0;
+  };
+
+  const computeObtained = (student) => {
+    const attendance = Number(student?.attendance) || 0;
+    if (attendance === 0) {
+      return 3; // task (1) + viva (1) + behaviour (1) + attendance (0)
+    }
+    return (
+      Number(student?.task || 0) +
+      Number(student?.viva || 0) +
+      Number(student?.behaviour || 0) +
+      attendance
+    );
+  };
+
+  // ==================================================
   // FETCH CLASSES
   // ==================================================
 
@@ -599,42 +620,39 @@ const InternalMarksSheet = () => {
 
                   // Attendance
 
-                 
+                  const attendanceRes = await api.get(
+                    "/api/new-marks/attendance/current-marks",
+                    {
+                      params: {
+                        studentId: student.studentId,
+                        session,
+                        examType,
+                      },
+                    }
+                  );
 
-const attendanceRes = await api.get(
-  "/api/new-marks/attendance/current-marks",
-  {
-    params: {
-      studentId: student.studentId,
-      session,
-      examType,
-    },
-  }
-);
+                  if (attendanceRes.data.success) {
+                    const normalizeSubject = (name) =>
+                      String(name || "")
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]/g, "");
 
-if (attendanceRes.data.success) {
-  const normalizeSubject = (name) =>
-    String(name || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "");
+                    const subjectAttendance =
+                      attendanceRes.data.subjectMarks?.find(
+                        (item) =>
+                          normalizeSubject(item.subjectCode) ===
+                          normalizeSubject(subject)
+                      );
 
-  const subjectAttendance =
-    attendanceRes.data.subjectMarks?.find(
-      (item) =>
-        normalizeSubject(item.subjectCode) ===
-        normalizeSubject(subject)
-    );
+                    student.attendance =
+                      Number(subjectAttendance?.attendanceMarks) || 0;
 
-  student.attendance =
-    Number(subjectAttendance?.attendanceMarks) || 0;
+                    student.attendancePercentage =
+                      Number(subjectAttendance?.percentage) || 0;
 
-  student.attendancePercentage =
-    Number(subjectAttendance?.percentage) || 0;
-
-  student.attendanceTotal =
-    Number(subjectAttendance?.total) || 0;
-}
-
+                    student.attendanceTotal =
+                      Number(subjectAttendance?.total) || 0;
+                  }
 
                   // Existing Marks
 
@@ -737,36 +755,39 @@ if (attendanceRes.data.success) {
           );
 
         // ------------------------------------------
-        // CALCULATE OBTAINED
+        // AUTO 1 FOR DEBARRED (ATTENDANCE === 0)
+        // AND CALCULATE OBTAINED
         // ------------------------------------------
 
-     // ------------------------------------------
-// CALCULATE OBTAINED
-// ------------------------------------------
+        list = list.map((student) => {
 
-// ------------------------------------------
-// CALCULATE OBTAINED
-// ------------------------------------------
+          const attendance =
+            Number(student.attendance) || 0;
 
-list = list.map((student) => {
+          if (attendance === 0) {
+            return {
+              ...student,
+              task: 1,
+              viva: 1,
+              behaviour: 1,
+              obtained: 3,
+            };
+          }
 
-  const attendance =
-    Number(student.attendance) || 0;
+          const obtained =
+            Number(student.task || 0) +
+            Number(student.viva || 0) +
+            Number(student.behaviour || 0) +
+            attendance;
 
-  const obtained =
-    Number(student.task || 0) +
-    Number(student.viva || 0) +
-    Number(student.behaviour || 0) +
-    attendance;
+          return {
+            ...student,
+            obtained,
+          };
 
-  return {
-    ...student,
-    obtained,
-  };
+        });
 
-});
-
-setMarksData(list);
+        setMarksData(list);
 
       } catch (error) {
 
@@ -802,24 +823,29 @@ setMarksData(list);
   ]);
 
   // ==================================================
-  // HANDLE MARK CHANGE
+  // HANDLE MARK CHANGE (LOCKED FOR DEBARRED)
   // ==================================================
 
-const handleChange = (i, field, value) => {
+  const handleChange = (i, field, value) => {
 
-  const updated = [...marksData];
+    if (isStudentDebarred(marksData[i])) {
+      return;
+    }
 
-  updated[i][field] = value;
-  updated[i].isSaved = false;
+    const updated = [...marksData];
 
-  updated[i].obtained =
-    Number(updated[i].task || 0) +
-    Number(updated[i].viva || 0) +
-    Number(updated[i].behaviour || 0) +
-    Number(updated[i].attendance || 0);
+    updated[i][field] = value;
+    updated[i].isSaved = false;
 
-  setMarksData(updated);
-};
+    updated[i].obtained =
+      Number(updated[i].task || 0) +
+      Number(updated[i].viva || 0) +
+      Number(updated[i].behaviour || 0) +
+      Number(updated[i].attendance || 0);
+
+    setMarksData(updated);
+  };
+
   // ==================================================
   // SAVE / UPDATE MARKS
   // ==================================================
@@ -848,6 +874,12 @@ const handleChange = (i, field, value) => {
         student.attendance
       ) || 0;
 
+    const isDebarred = attendance === 0;
+
+    const taskVal = isDebarred ? 1 : Number(student.task || 0);
+    const vivaVal = isDebarred ? 1 : Number(student.viva || 0);
+    const behaviourVal = isDebarred ? 1 : Number(student.behaviour || 0);
+
     const payload = {
 
       studentId:
@@ -857,13 +889,13 @@ const handleChange = (i, field, value) => {
 
       theoryMarks: 0,
 
-     vivaMarks: Number(student.viva || 0),
+      vivaMarks: vivaVal,
 
-behaviour: Number(student.behaviour || 0),
+      behaviour: behaviourVal,
 
-attendanceMarks: attendance,
+      attendanceMarks: attendance,
 
-task: Number(student.task || 0),
+      task: taskVal,
 
       totalMarks:
         Number(globalTotal),
@@ -913,6 +945,14 @@ task: Number(student.task || 0),
         updatedData[index] = {
 
           ...updatedData[index],
+
+          task: taskVal,
+
+          viva: vivaVal,
+
+          behaviour: behaviourVal,
+
+          obtained: taskVal + vivaVal + behaviourVal + attendance,
 
           isSaved: true,
 
@@ -1601,24 +1641,31 @@ task: Number(student.task || 0),
                 {marksData.map(
                   (s, i) => {
 
-                    const absent =
-                      Number(
-                        s.attendance
-                      ) < 1;
+                    const isDebarred =
+                      isStudentDebarred(s);
 
                     const saving =
                       savingId ===
                       s.studentId;
+
+                    const taskDisplay = isDebarred ? 1 : s.task;
+                    const vivaDisplay = isDebarred ? 1 : s.viva;
+                    const behaviourDisplay = isDebarred ? 1 : s.behaviour;
+                    const obtainedDisplay = isDebarred
+                      ? 3
+                      : computeObtained(s);
 
                     return (
 
                       <tr
                         key={`${s.studentId}-${s.className}`}
                         style={{
-                          backgroundColor:
-                            s.isSaved
-                              ? "#d4edda"
-                              : "transparent",
+                          backgroundColor: isDebarred
+                            ? "#fee2e2"
+                            : s.isSaved
+                            ? "#d4edda"
+                            : "transparent",
+                          color: isDebarred ? "#991b1b" : "inherit",
                         }}
                       >
 
@@ -1630,30 +1677,34 @@ task: Number(student.task || 0),
                           style={{
                             fontWeight:
                               "bold",
-                            color:
-                              "#e67e22",
+                            color: isDebarred
+                              ? "#991b1b"
+                              : "#e67e22",
                           }}
                         >
                           {s.className}
                         </td>
 
-                        <td>
+                        <td
+                          style={{
+                            fontWeight: isDebarred ? "bold" : "normal",
+                            color: isDebarred ? "#991b1b" : "inherit",
+                          }}
+                        >
                           {s.name}
                         </td>
 
                         <td>
-                          {subject ||
-                            "-"}
+                          {subject}
                         </td>
 
                         <td>
 
                           <input
                             type="number"
-                            value={
-                              s.task
-                            }
-                            
+                            value={taskDisplay}
+                            disabled={isDebarred}
+                            readOnly={isDebarred}
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1662,6 +1713,11 @@ task: Number(student.task || 0),
                                   .value
                               )
                             }
+                            style={{
+                              backgroundColor: isDebarred ? "#fecaca" : "#ffffff",
+                              color: isDebarred ? "#991b1b" : "inherit",
+                              cursor: isDebarred ? "not-allowed" : "text",
+                            }}
                           />
 
                         </td>
@@ -1670,10 +1726,9 @@ task: Number(student.task || 0),
 
                           <input
                             type="number"
-                            value={
-                              s.viva
-                            }
-                           
+                            value={vivaDisplay}
+                            disabled={isDebarred}
+                            readOnly={isDebarred}
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1682,6 +1737,11 @@ task: Number(student.task || 0),
                                   .value
                               )
                             }
+                            style={{
+                              backgroundColor: isDebarred ? "#fecaca" : "#ffffff",
+                              color: isDebarred ? "#991b1b" : "inherit",
+                              cursor: isDebarred ? "not-allowed" : "text",
+                            }}
                           />
 
                         </td>
@@ -1690,10 +1750,9 @@ task: Number(student.task || 0),
 
                           <input
                             type="number"
-                            value={
-                              s.behaviour
-                            }
-                            
+                            value={behaviourDisplay}
+                            disabled={isDebarred}
+                            readOnly={isDebarred}
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1702,21 +1761,36 @@ task: Number(student.task || 0),
                                   .value
                               )
                             }
+                            style={{
+                              backgroundColor: isDebarred ? "#fecaca" : "#ffffff",
+                              color: isDebarred ? "#991b1b" : "inherit",
+                              cursor: isDebarred ? "not-allowed" : "text",
+                            }}
                           />
 
                         </td>
 
-                        <td>
-                       
-  {s.attendance}
-  <br />
-  <small>
-    {s.attendancePercentage || 0}%
-  </small>
-</td>
+                        <td
+                          style={{
+                            fontWeight: "bold",
+                            color: isDebarred ? "#dc2626" : "inherit",
+                          }}
+                        >
+                          {isDebarred ? (
+                            "Debarred"
+                          ) : (
+                            <>
+                              {s.attendance}
+                              <br />
+                              <small>
+                                {s.attendancePercentage || 0}%
+                              </small>
+                            </>
+                          )}
+                        </td>
 
                         <td className="obtained">
-                          {s.obtained}
+                          {obtainedDisplay}
                         </td>
 
                         <td>
