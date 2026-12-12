@@ -69,6 +69,17 @@ const detectLatestExamType = (rows, availableTypes) => {
   return bestType || availableTypes[availableTypes.length - 1];
 };
 
+const isAttendanceZero = (row) => {
+  if (
+    row?.attendance_marks === undefined ||
+    row?.attendance_marks === null ||
+    row?.attendance_marks === ""
+  ) {
+    return false;
+  }
+  return Number(row.attendance_marks) === 0;
+};
+
 const StudentInternal = () => {
   const storedUser = useMemo(() => {
     try {
@@ -344,45 +355,149 @@ const StudentInternal = () => {
         <div style={styles.grid}>
           {filteredRecords.map((row, idx) => {
             const obtained = getInternalObtained(row);
+            const debared = isAttendanceZero(row);
 
             return (
               <div
                 key={row.id || `${row.subject}-${row.exam_type}-${idx}`}
                 className="subj-box"
-                style={styles.box}
+                style={{
+                  ...styles.box,
+                  background: debared ? "#fee2e2" : "#ffffff",
+                  border: debared ? "1px solid #ef4444" : "1px solid #cbd5e1",
+                  borderLeft: debared ? "4px solid #9c7878" : "3px solid #1e3a8a"
+                }}
               >
-                <div style={styles.boxHead}>
-                  <div style={styles.subjectTitle}>{row.subject}</div>
+                <div
+                  style={{
+                    ...styles.boxHead,
+                    borderBottom: debared ? "1px solid #fca5a5" : "1px solid #e2e8f0"
+                  }}
+                >
+                  <div
+                    style={{
+                      ...styles.subjectTitle,
+                      color: debared ? "#3b1919" : "#0f172a"
+                    }}
+                  >
+                    {row.subject}
+                  </div>
                   <span style={styles.totalChip}>
                     {obtained}/{INTERNAL_MAX}
                   </span>
                 </div>
 
                 <div style={styles.lineList}>
-                  <div style={styles.lineItem}>
-                    <span style={styles.lineLabel}>Attendance</span>
-                    <span style={styles.lineVal}>{row.attendance_marks ?? "-"}</span>
+                  <div
+                    style={{
+                      ...styles.lineItem,
+                      background: debared ? "#ffffff" : "#f8fafc"
+                    }}
+                  >
+                    <span
+                      style={{
+                        ...styles.lineLabel,
+                        color: debared ? "#991b1b" : "#334155"
+                      }}
+                    >
+                      Attendance
+                    </span>
+                    <span
+                      style={{
+                        ...styles.lineVal,
+                        color: debared ? "#542121" : "#0f172a"
+                      }}
+                    >
+                      {debared ? "Debared" : row.attendance_marks ?? "-"}
+                    </span>
                   </div>
 
-                  <div style={styles.lineItem}>
-                    <span style={styles.lineLabel}>Assignment / Task</span>
-                    <span style={styles.lineVal}>{row.task ?? "-"}</span>
+                  <div
+                    style={{
+                      ...styles.lineItem,
+                      background: debared ? "#ffffff" : "#f8fafc"
+                    }}
+                  >
+                    <span
+                      style={{
+                        ...styles.lineLabel,
+                        color: debared ? "#991b1b" : "#334155"
+                      }}
+                    >
+                      Assignment / Task
+                    </span>
+                    <span
+                      style={{
+                        ...styles.lineVal,
+                        color: debared ? "#991b1b" : "#0f172a"
+                      }}
+                    >
+                      {row.task ?? "-"}
+                    </span>
                   </div>
 
-                  <div style={styles.lineItem}>
-                    <span style={styles.lineLabel}>Behaviour</span>
-                    <span style={styles.lineVal}>{row.behaviour ?? "-"}</span>
+                  <div
+                    style={{
+                      ...styles.lineItem,
+                      background: debared ? "#fffcfc" : "#f8fafc"
+                    }}
+                  >
+                    <span
+                      style={{
+                        ...styles.lineLabel,
+                        color: debared ? "#991b1b" : "#334155"
+                      }}
+                    >
+                      Behaviour(Assesment)
+                    </span>
+                    <span
+                      style={{
+                        ...styles.lineVal,
+                        color: debared ? "#991b1b" : "#0f172a"
+                      }}
+                    >
+                      {row.behaviour ?? "-"}
+                    </span>
                   </div>
 
-                  <div style={styles.lineItem}>
-                    <span style={styles.lineLabel}>Viva Voice</span>
-                    <span style={styles.lineVal}>{row.viva_marks ?? "-"}</span>
+                  <div
+                    style={{
+                      ...styles.lineItem,
+                      background: debared ? "#f8f3f3" : "#f8fafc"
+                    }}
+                  >
+                    <span
+                      style={{
+                        ...styles.lineLabel,
+                        color: debared ? "#991b1b" : "#334155"
+                      }}
+                    >
+                      Viva Voice
+                    </span>
+                    <span
+                      style={{
+                        ...styles.lineVal,
+                        color: debared ? "#991b1b" : "#0f172a"
+                      }}
+                    >
+                      {row.viva_marks ?? "-"}
+                    </span>
                   </div>
                 </div>
 
-                <div style={styles.boxFoot}>
-                  <span style={styles.footTotal}>
-                    Internal: <strong>{obtained}</strong> / {INTERNAL_MAX}
+                <div
+                  style={{
+                    ...styles.boxFoot,
+                    borderTop: debared ? "1px solid #fcfcfc" : "1px solid #e2e8f0"
+                  }}
+                >
+                  <span
+                    style={{
+                      ...styles.footTotal,
+                      color: debared ? "#991b1b" : "#0f172a"
+                    }}
+                  >
+                    Total Internal Marks: <strong>{obtained}</strong> / {INTERNAL_MAX}
                   </span>
                   <button
                     type="button"
@@ -432,7 +547,11 @@ const StudentInternal = () => {
                 />
                 <WideInfo
                   label="Attendance Marks"
-                  value={selectedCard.attendance_marks ?? "-"}
+                  value={
+                    isAttendanceZero(selectedCard)
+                      ? "Debared"
+                      : selectedCard.attendance_marks ?? "-"
+                  }
                 />
                 <WideInfo
                   label="Assignment / Task Marks"
