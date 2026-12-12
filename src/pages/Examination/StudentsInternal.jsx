@@ -240,7 +240,7 @@ const StudentInternal = () => {
       <header style={styles.header}>
         <div style={styles.headerTop}>
           <div style={styles.brandGroup}>
-            <span style={styles.brandName}>SmartZone</span>
+            <span style={styles.brandName}>Internal Marks</span>
             {activeExamType && (
               <span style={styles.scopeBadge}>Exam: {activeExamType}</span>
             )}
