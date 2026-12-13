@@ -1095,12 +1095,14 @@ export const AdminForms = () => {
     return String(val);
   };
 
-  const handleDownloadResponsePdf = (resp, rIdx) => {
+ // Generate & download ONE coloured tabular PDF containing ALL responses of the form
+  const handleDownloadAllResponsesPdf = () => {
     try {
-      const rId = getResponseId(resp) ?? rIdx + 1;
-      const name = resp?.respondent_name || resp?.respondentName || "Anonymous";
-      const subDate = resp?.submitted_at || resp?.created_at || resp?.createdAt;
-      const dateStr = subDate ? new Date(subDate).toLocaleString() : "N/A";
+      if (!Array.isArray(responsesData) || responsesData.length === 0) {
+        triggerToast("No responses available to download as PDF.", "error");
+        return;
+      }
+
       const formTitleClean = responsesFormTitle || "Untitled Form";
 
       const toPdfSafe = (val) =>
@@ -1110,12 +1112,39 @@ export const AdminForms = () => {
           .replace(/\(/g, "\\(")
           .replace(/\)/g, "\\)");
 
-      const pageWidth = 612;
-      const marginX = 36;
-      const tableWidth = pageWidth - marginX * 2;
-      const col1W = 36;
-      const col2W = 224;
-      const col3W = 280;
+      // Landscape letter/page layout: 792pt wide x 612pt high so all question columns fit cleanly
+      const pageWidth = 792;
+      const pageHeight = 612;
+      const marginX = 28;
+      const tableWidth = pageWidth - marginX * 2; // 736pt
+
+      const qsList =
+        Array.isArray(responsesQuestions) && responsesQuestions.length > 0
+          ? responsesQuestions
+          : Object.keys(normalizeAnswersObject(responsesData[0]?.answers)).map((k, i) => ({
+              id: k,
+              questionText: `Q${i + 1}`,
+            }));
+
+      // Fixed info columns + dynamic question columns
+      const fixedCols = [
+        { label: "#", width: 32 },
+        { label: "Respondent", width: 120 },
+        { label: "Submitted", width: 112 },
+      ];
+      const fixedWidthSum = fixedCols.reduce((sum, c) => sum + c.width, 0); // 264pt
+      const qAreaWidth = Math.max(180, tableWidth - fixedWidthSum); // 472pt
+      const qColWidth = Math.max(70, Math.floor(qAreaWidth / Math.max(qsList.length, 1)));
+
+      const columns = [
+        ...fixedCols,
+        ...qsList.map((q, idx) => ({
+          label: q?.questionText || q?.label || `Question ${idx + 1}`,
+          width: qColWidth,
+          questionObj: q,
+          questionIdx: idx,
+        })),
+      ];
 
       const wrapText = (text, maxChars) => {
         const clean = String(text ?? "-").trim() || "-";
@@ -1146,13 +1175,14 @@ export const AdminForms = () => {
       };
 
       const ops = [];
-      const drawRect = (x, yBottom, w, h, fillRgb, strokeRgb, lineWidth = 0.8) => {
+
+      const drawRect = (x, yBottom, w, h, fillRgb, strokeRgb, lineWidth = 0.7) => {
         if (fillRgb) ops.push(`${fillRgb[0]} ${fillRgb[1]} ${fillRgb[2]} rg`);
         if (strokeRgb) ops.push(`${lineWidth} w ${strokeRgb[0]} ${strokeRgb[1]} ${strokeRgb[2]} RG`);
         ops.push(`${x} ${yBottom} ${w} ${h} re ${fillRgb && strokeRgb ? "B" : fillRgb ? "f" : "S"}`);
       };
 
-      const drawText = (text, x, yBaseline, font = "F1", size = 10, rgb = [0.12, 0.13, 0.15]) => {
+      const drawText = (text, x, yBaseline, font = "F1", size = 9, rgb = [0.12, 0.13, 0.15]) => {
         ops.push("BT");
         ops.push(`/${font} ${size} Tf`);
         ops.push(`${rgb[0]} ${rgb[1]} ${rgb[2]} rg`);
@@ -1161,82 +1191,126 @@ export const AdminForms = () => {
         ops.push("ET");
       };
 
-      drawRect(marginX, 706, tableWidth, 58, [0.40, 0.23, 0.72], [0.32, 0.17, 0.60], 1);
-      drawText("FORM RESPONSE REPORT", marginX + 16, 742, "F2", 15, [1, 1, 1]);
-      drawText(formTitleClean, marginX + 16, 720, "F1", 11, [0.95, 0.91, 1]);
+      // 1. Coloured Top Banner
+      const actualTableW = columns.reduce((s, c) => s + c.width, 0);
+      drawRect(marginX, 536, actualTableW, 48, [0.40, 0.23, 0.72], [0.32, 0.17, 0.60], 1);
+      drawText("ALL FORM RESPONSES REPORT", marginX + 14, 564, "F2", 14, [1, 1, 1]);
+      drawText(
+        `Form: ${formTitleClean}  •  Form ID: #${selectedFormId}  •  Total Responses: ${responsesData.length}`,
+        marginX + 14,
+        545,
+        "F1",
+        9.5,
+        [0.95, 0.91, 1]
+      );
 
-      drawRect(marginX, 662, tableWidth, 38, [0.95, 0.91, 0.99], [0.78, 0.70, 0.92], 0.8);
-      drawText(`Response ID: #${rId}`, marginX + 12, 685, "F2", 9.5, [0.29, 0.08, 0.55]);
-      drawText(`Form ID: #${selectedFormId}`, marginX + 150, 685, "F2", 9.5, [0.29, 0.08, 0.55]);
-      drawText(`Submitted: ${dateStr}`, marginX + 275, 685, "F1", 9, [0.24, 0.25, 0.27]);
-      drawText(`Respondent: ${name}`, marginX + 12, 670, "F2", 9.5, [0.12, 0.13, 0.15]);
+      // 2. Coloured Summary Strip
+      drawRect(marginX, 506, actualTableW, 24, [0.95, 0.91, 0.99], [0.78, 0.70, 0.92], 0.7);
+      drawText(
+        `Exported on: ${new Date().toLocaleString()}   |   Questions: ${qsList.length}   |   Submissions: ${responsesData.length}`,
+        marginX + 12,
+        515,
+        "F2",
+        8.5,
+        [0.29, 0.08, 0.55]
+      );
 
-      let cursorY = 646;
-      const headerH = 26;
+      // 3. Table Header Drawer
       const drawTableHeader = (yTop) => {
+        const maxCharsHeader = Math.max(8, Math.floor((qColWidth - 10) / 5.2));
+        const wrappedHeaders = columns.map((col, idx) =>
+          idx < 3 ? [col.label] : wrapText(col.label, maxCharsHeader).slice(0, 2)
+        );
+        const maxLines = Math.max(...wrappedHeaders.map((arr) => arr.length), 1);
+        const lineH = 11;
+        const headerH = Math.max(26, maxLines * lineH + 10);
         const yBot = yTop - headerH;
-        drawRect(marginX, yBot, col1W, headerH, [0.32, 0.17, 0.60], [0.25, 0.13, 0.48], 0.8);
-        drawRect(marginX + col1W, yBot, col2W, headerH, [0.40, 0.23, 0.72], [0.25, 0.13, 0.48], 0.8);
-        drawRect(marginX + col1W + col2W, yBot, col3W, headerH, [0.36, 0.20, 0.66], [0.25, 0.13, 0.48], 0.8);
-        drawText("#", marginX + 13, yBot + 9, "F2", 10, [1, 1, 1]);
-        drawText("Question", marginX + col1W + 10, yBot + 9, "F2", 10, [1, 1, 1]);
-        drawText("Answer", marginX + col1W + col2W + 10, yBot + 9, "F2", 10, [1, 1, 1]);
+
+        let xCursor = marginX;
+        columns.forEach((col, cIdx) => {
+          const bg =
+            cIdx === 0
+              ? [0.32, 0.17, 0.60]
+              : cIdx < 3
+              ? [0.36, 0.20, 0.66]
+              : [0.40, 0.23, 0.72];
+          drawRect(xCursor, yBot, col.width, headerH, bg, [0.25, 0.13, 0.48], 0.7);
+
+          const textStartY = yTop - 13;
+          wrappedHeaders[cIdx].forEach((ln, lIdx) => {
+            drawText(ln, xCursor + 6, textStartY - lIdx * lineH, "F2", 8.5, [1, 1, 1]);
+          });
+          xCursor += col.width;
+        });
+
         return yBot;
       };
 
-      cursorY = drawTableHeader(cursorY);
+      let cursorY = drawTableHeader(498);
 
-      const listQs =
-        Array.isArray(responsesQuestions) && responsesQuestions.length > 0
-          ? responsesQuestions
-          : Object.keys(normalizeAnswersObject(resp?.answers)).map((k, i) => ({
-              id: k,
-              questionText: `Question ${i + 1}`,
-            }));
+      // 4. All Response Rows
+      responsesData.forEach((resp, rIdx) => {
+        const rId = getResponseId(resp) ?? rIdx + 1;
+        const name = resp?.respondent_name || resp?.respondentName || "Anonymous";
+        const subDate = resp?.submitted_at || resp?.created_at || resp?.createdAt;
+        const dateStr = subDate ? new Date(subDate).toLocaleDateString() : "N/A";
 
-      listQs.forEach((q, idx) => {
-        const qTitle = q?.questionText || q?.label || `Question ${idx + 1}`;
-        const ansVal = getAnswerDisplay(resp, q, idx);
+        const cellTexts = columns.map((col, cIdx) => {
+          if (cIdx === 0) return String(rIdx + 1);
+          if (cIdx === 1) return `${name} (#${rId})`;
+          if (cIdx === 2) return dateStr;
+          return getAnswerDisplay(resp, col.questionObj, col.questionIdx);
+        });
 
-        const qLines = wrapText(qTitle, 32);
-        const aLines = wrapText(ansVal, 40);
-        const maxLines = Math.max(qLines.length, aLines.length, 1);
-        const lineHeight = 13;
-        const rowH = Math.max(26, maxLines * lineHeight + 10);
+        const wrappedCells = cellTexts.map((txt, cIdx) => {
+          const usableW = columns[cIdx].width - 10;
+          const approxChars = Math.max(7, Math.floor(usableW / 5.0));
+          return wrapText(txt, approxChars).slice(0, 3);
+        });
 
-        if (cursorY - rowH < 52) {
-          cursorY = drawTableHeader(740);
+        const maxLines = Math.max(...wrappedCells.map((arr) => arr.length), 1);
+        const lineH = 11;
+        const rowH = Math.max(24, maxLines * lineH + 9);
+
+        if (cursorY - rowH < 36) {
+          cursorY = drawTableHeader(565);
         }
 
         const yBot = cursorY - rowH;
-        const rowBg = idx % 2 === 0 ? [1, 1, 1] : [0.97, 0.96, 0.99];
+        const rowBg = rIdx % 2 === 0 ? [1, 1, 1] : [0.97, 0.96, 0.99];
         const borderRgb = [0.82, 0.84, 0.88];
 
-        drawRect(marginX, yBot, col1W, rowH, [0.93, 0.91, 0.98], borderRgb, 0.7);
-        drawRect(marginX + col1W, yBot, col2W, rowH, rowBg, borderRgb, 0.7);
-        drawRect(marginX + col1W + col2W, yBot, col3W, rowH, rowBg, borderRgb, 0.7);
+        let xCursor = marginX;
+        columns.forEach((col, cIdx) => {
+          const cellBg = cIdx === 0 ? [0.93, 0.91, 0.98] : rowBg;
+          drawRect(xCursor, yBot, col.width, rowH, cellBg, borderRgb, 0.65);
 
-        const topTextY = cursorY - 15;
-        drawText(String(idx + 1), marginX + 13, topTextY, "F2", 9.5, [0.40, 0.23, 0.72]);
-
-        qLines.forEach((ln, lIdx) => {
-          drawText(ln, marginX + col1W + 10, topTextY - lIdx * lineHeight, "F2", 9.5, [0.15, 0.16, 0.18]);
-        });
-
-        aLines.forEach((ln, lIdx) => {
-          drawText(ln, marginX + col1W + col2W + 10, topTextY - lIdx * lineHeight, "F1", 9.5, [0.12, 0.13, 0.15]);
+          const startY = cursorY - 12;
+          wrappedCells[cIdx].forEach((ln, lIdx) => {
+            const fontType = cIdx === 0 || cIdx === 1 ? "F2" : "F1";
+            const textColor = cIdx === 0 ? [0.40, 0.23, 0.72] : [0.12, 0.13, 0.15];
+            drawText(ln, xCursor + 6, startY - lIdx * lineH, fontType, 8.5, textColor);
+          });
+          xCursor += col.width;
         });
 
         cursorY = yBot;
       });
 
-      drawText("Generated by FormAdmin • Tabular Response Export", marginX, 30, "F1", 8.5, [0.45, 0.47, 0.50]);
+      drawText(
+        `Generated by FormAdmin • Complete Form Responses Export (${responsesData.length} records)`,
+        marginX,
+        18,
+        "F1",
+        8,
+        [0.45, 0.47, 0.50]
+      );
 
       const streamContent = ops.join("\n");
       const objects = [
         "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
         "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
-        "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >> endobj\n",
+        `3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 5 0 R >> endobj\n`,
         "4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
         `5 0 obj << /Length ${streamContent.length} >> stream\n${streamContent}\nendstream endobj\n`,
         "6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj\n",
@@ -1256,13 +1330,12 @@ export const AdminForms = () => {
       pdf += `trailer << /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`;
 
       const blob = new Blob([pdf], { type: "application/pdf" });
-      downloadBlobFile(blob, `response-${selectedFormId}-${rId}.pdf`);
-      triggerToast(`Response #${rId} tabular PDF downloaded!`);
+      downloadBlobFile(blob, `all-responses-form-${selectedFormId}.pdf`);
+      triggerToast(`All ${responsesData.length} responses PDF downloaded!`);
     } catch {
-      triggerToast("Failed to generate PDF", "error");
+      triggerToast("Failed to generate all responses PDF", "error");
     }
   };
-
   // ==========================================
   // INLINE STYLES
   // ==========================================
@@ -2616,10 +2689,18 @@ export const AdminForms = () => {
                   <span style={styles.badge}>{responsesData.length} Total Responses</span>
                 </div>
                 <p style={styles.pageSubtitle}>
-                  Form ID: #{selectedFormId} · Download any response as coloured tabular PDF
+                  Form ID: #{selectedFormId} · Whole form all responses coloured tabular PDF
                 </p>
               </div>
               <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "flex-start" }}>
+                {/* YAHAN RAKHO: Whole form ke all responses ki ek PDF */}
+                <button
+                  type="button"
+                  style={styles.primaryBtn}
+                  onClick={handleDownloadAllResponsesPdf}
+                >
+                  Download All PDF
+                </button>
                 <button
                   style={styles.whatsappBtn}
                   onClick={() =>
@@ -2739,21 +2820,14 @@ export const AdminForms = () => {
                               {getAnswerDisplay(resp, q, qIdx)}
                             </td>
                           ))}
+                          {/* YAHAN SIRF DELETE RAKHO (individual row PDF hata diya) */}
                           <td style={{ ...styles.td, whiteSpace: "nowrap" }}>
-                            <div style={{ display: "flex", gap: "8px" }}>
-                              <button
-                                style={styles.secondaryBtn}
-                                onClick={() => handleDownloadResponsePdf(resp, rIdx)}
-                              >
-                                PDF
-                              </button>
-                              <button
-                                style={styles.dangerBtn}
-                                onClick={() => handleDeleteResponseClick(resp)}
-                              >
-                                Delete
-                              </button>
-                            </div>
+                            <button
+                              style={styles.dangerBtn}
+                              onClick={() => handleDeleteResponseClick(resp)}
+                            >
+                              Delete
+                            </button>
                           </td>
                         </tr>
                       );
@@ -2843,6 +2917,7 @@ export const AdminForms = () => {
                 >
                   Download Image
                 </button>
+                
               )}
               <button
                 type="button"
