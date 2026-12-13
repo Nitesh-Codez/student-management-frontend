@@ -109,41 +109,41 @@ function App() {
         <Route path="/terms" element={<Terms />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/refund_policy" element={<Refund />} />
+      <Route path="/form-fill" element={<AdminForms publicOnly={true} />} />
 
-        {/* ADMIN */}
-        <Route
-          path="/admin"
-          element={
-            <ProtectedRoute allowedRole="admin">
-              <AdminDashboard />
-            </ProtectedRoute>
-          }
-        >
-          <Route index element={<Navigate to="manage-students" />} />
-          <Route path="manage-students" element={<ManageStudents />} />
-          <Route path="manage-fees" element={<AdminFees />} />
-          <Route path="mark-attendance" element={<MarkAttendance />} />
-          <Route path="attendance-view" element={<AttendanceView />} />
-          <Route path="add-marks" element={<AdminAddMarks />} />
-          <Route path="add-exam-marks" element={<AdminAddNewMarks />} />
-          <Route path="upload-homework" element={<HomeworkAdmin />} />
-          <Route path="study-material" element={<AdminStudyMaterial />} />
-          <Route path="student-submission" element={<AdminPage />} />
-          <Route path="admin-feedback" element={<AdminFeedback />} />
-          <Route path="admin-chat" element={<AdminChat />} />
-          <Route path="add-teacher" element={<AddTeacher />} />
-          <Route path="teachers" element={<TeacherList />} />
-          <Route path="assign-classes" element={<AssignClasses />} />
-          <Route path="quiz" element={<AdminQuizPage />} />
-          <Route path="student-stars" element={<AdminStudentStars />} />
-          <Route path="check-examform" element={<AdminExamFormDetails />} />
-          <Route path="admin-internal-marks" element={<InternalMarksSheet />} />
-          <Route path="admin-meeting" element={<AdminMeeting />} />
-          <Route path="student-summary" element={<AdminReport />} />
-          <Route path="admin-viva-schduele" element={<AdminViva />} />
-          <Route path="admin-forms" element={<AdminForms />} />
-          
-        </Route>
+     <Route
+  path="/admin"
+  element={
+    <ProtectedRoute allowedRole="admin">
+      <AdminDashboard />
+    </ProtectedRoute>
+  }
+>
+  <Route index element={<Navigate to="manage-students" />} />
+  <Route path="manage-students" element={<ManageStudents />} />
+  <Route path="manage-fees" element={<AdminFees />} />
+  <Route path="mark-attendance" element={<MarkAttendance />} />
+  <Route path="attendance-view" element={<AttendanceView />} />
+  <Route path="add-marks" element={<AdminAddMarks />} />
+  <Route path="add-exam-marks" element={<AdminAddNewMarks />} />
+  <Route path="upload-homework" element={<HomeworkAdmin />} />
+  <Route path="study-material" element={<AdminStudyMaterial />} />
+  <Route path="student-submission" element={<AdminPage />} />
+  <Route path="admin-feedback" element={<AdminFeedback />} />
+  <Route path="admin-chat" element={<AdminChat />} />
+  <Route path="add-teacher" element={<AddTeacher />} />
+  <Route path="teachers" element={<TeacherList />} />
+  <Route path="assign-classes" element={<AssignClasses />} />
+  <Route path="quiz" element={<AdminQuizPage />} />
+  <Route path="student-stars" element={<AdminStudentStars />} />
+  <Route path="check-examform" element={<AdminExamFormDetails />} />
+  <Route path="admin-internal-marks" element={<InternalMarksSheet />} />
+  <Route path="admin-meeting" element={<AdminMeeting />} />
+  <Route path="student-summary" element={<AdminReport />} />
+  <Route path="admin-viva-schduele" element={<AdminViva />} />
+  <Route path="admin-forms" element={<AdminForms />} />
+  <Route path="form-fill" element={<AdminForms />} />
+</Route>
 
         {/* STUDENT */}
         <Route
@@ -178,6 +178,7 @@ function App() {
           <Route path="students-internal" element={<StudentInternal />} />
           <Route path="student-viva" element={<StudentViva />} />
           <Route path="verifying-identity" element={<VivaVerificationPage />} />
+          
          <Route
   path="interview-english-practice"
   element={

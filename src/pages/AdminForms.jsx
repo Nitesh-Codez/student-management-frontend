@@ -18,12 +18,31 @@ export const AdminForms = () => {
     onConfirm: null,
   });
 
+  // Inline "Form copied" message right below Copy button
+  const [copiedMsgId, setCopiedMsgId] = useState(null);
+
+  // "Share with" menu open for a specific key (e.g. 'card-1', 'preview-1', 'responses-1')
+  const [openShareMenuKey, setOpenShareMenuKey] = useState(null);
+
+  // Share Modal State (Half-cut header template image + Link + WhatsApp)
+  const [shareModal, setShareModal] = useState({
+    show: false,
+    formId: null,
+    title: "",
+    shareUrl: "",
+    shareText: "",
+    imageUrl: "",
+    imageBlob: null,
+    templateName: "Classic Form Template",
+  });
+
   // Dashboard State
   const [forms, setForms] = useState([]);
 
   // Form Builder State
   const [formTitle, setFormTitle] = useState("");
   const [formDescription, setFormDescription] = useState("");
+  const [allowMultiple, setAllowMultiple] = useState(true); // true = Multiple times, false = Only once
   const [questions, setQuestions] = useState([
     {
       id: 1,
@@ -44,6 +63,7 @@ export const AdminForms = () => {
   const [respondentName, setRespondentName] = useState("");
   const [answers, setAnswers] = useState({});
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
+  const [alreadyFilled, setAlreadyFilled] = useState(false);
 
   // Form Responses State
   const [responsesData, setResponsesData] = useState([]);
@@ -60,10 +80,47 @@ export const AdminForms = () => {
     return `${BASE_ADMIN_FORMS_PATH}${cleanSuffix}`;
   };
 
+  // Browser-level respondent key for "Only once" enforcement
+  const getRespondentKey = () => {
+    try {
+      let key = localStorage.getItem("formadmin_respondent_key");
+      if (!key) {
+        key = `resp_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem("formadmin_respondent_key", key);
+      }
+      return key;
+    } catch {
+      return "guest_browser";
+    }
+  };
+
+  const hasLocalFilledFlag = (formId) => {
+    try {
+      return localStorage.getItem(`formadmin_filled_${formId}`) === "1";
+    } catch {
+      return false;
+    }
+  };
+
+  const setLocalFilledFlag = (formId) => {
+    try {
+      localStorage.setItem(`formadmin_filled_${formId}`, "1");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   // Safe ID & status extractors
   const getFormId = (form) => form?.id ?? form?._id ?? form?.form_id ?? null;
   const getResponseId = (resp) => resp?.id ?? resp?._id ?? resp?.response_id ?? null;
   const isFormClosed = (form) => form?.is_active === false || form?.isActive === false;
+  const isOnlyOnceForm = (form) =>
+    form?.allow_multiple === false || form?.allowMultiple === false;
+
+  // Detect public respondent mode when opened via ?formId=...
+  const isPublicFormView =
+    activeView === "preview" &&
+    new URLSearchParams(window.location.search).get("formId") !== null;
 
   // Safe array parser for JSONB questions/options
   const normalizeQuestions = (rawQuestions) => {
@@ -130,82 +187,190 @@ export const AdminForms = () => {
   };
 
   // Helper: Shareable URL builder
-  const getShareUrl = (formId) => {
-    if (!formId) return `${window.location.origin}${window.location.pathname}`;
-    return `${window.location.origin}${window.location.pathname}?formId=${encodeURIComponent(
-      formId
-    )}`;
+ const getShareUrl = (formId) => {
+    const origin = window.location.origin;
+    if (!formId) return `${origin}/form-fill`;
+    return `${origin}/form-fill?formId=${encodeURIComponent(formId)}`;
   };
 
   // ==========================================
-  // SHARE CARD IMAGE GENERATOR (CANVAS -> PNG)
+  // HALF-CUT HEADER IMAGE GENERATOR + TEMPLATES
   // ==========================================
-  const generateFormShareImageBlob = async (formId, title = "Form", description = "", qCount = 0) => {
+  const detectFormTemplate = (title = "", description = "") => {
+    const text = `${title} ${description}`.toLowerCase();
+    if (/\b(quiz|test|mcq|exam|viva|assessment|practice)\b/.test(text)) {
+      return {
+        key: "quiz",
+        label: "Quiz / Test Template",
+        bgStart: "#1e3a8a",
+        bgEnd: "#0f766e",
+        accent: "#0d9488",
+        tagBg: "#ccfbf1",
+        tagText: "#0f766e",
+        tagLabel: "QUIZ & TEST",
+      };
+    }
+    if (/\b(feedback|survey|review|rating|opinion|poll)\b/.test(text)) {
+      return {
+        key: "feedback",
+        label: "Feedback / Survey Template",
+        bgStart: "#9d174d",
+        bgEnd: "#c2410c",
+        accent: "#db2777",
+        tagBg: "#fce7f3",
+        tagText: "#be185d",
+        tagLabel: "FEEDBACK & SURVEY",
+      };
+    }
+    if (/\b(register|registration|apply|admission|signup|event|booking|form)\b/.test(text)) {
+      return {
+        key: "registration",
+        label: "Registration Template",
+        bgStart: "#3730a3",
+        bgEnd: "#6d28d9",
+        accent: "#4f46e5",
+        tagBg: "#e0e7ff",
+        tagText: "#3730a3",
+        tagLabel: "REGISTRATION",
+      };
+    }
+    return {
+      key: "default",
+      label: "Classic Form Template",
+      bgStart: "#512da8",
+      bgEnd: "#7e57c2",
+      accent: "#673ab7",
+      tagBg: "#f3e8fd",
+      tagText: "#673ab7",
+      tagLabel: "ONLINE FORM",
+    };
+  };
+
+  const generateFormShareImageBlob = async (
+    formId,
+    title = "Form",
+    description = "",
+    qCount = 0
+  ) => {
     return new Promise((resolve) => {
       try {
+        const tpl = detectFormTemplate(title, description);
         const canvas = document.createElement("canvas");
         canvas.width = 1200;
         canvas.height = 630;
         const ctx = canvas.getContext("2d");
         if (!ctx) {
-          resolve(null);
+          resolve({ blob: null, templateName: tpl.label });
           return;
         }
 
-        // Background gradient
-        const grad = ctx.createLinearGradient(0, 0, 1200, 630);
-        grad.addColorStop(0, "#512da8");
-        grad.addColorStop(1, "#7e57c2");
-        ctx.fillStyle = grad;
+        ctx.fillStyle = "#f4f2fa";
         ctx.fillRect(0, 0, 1200, 630);
 
-        // White card
+        const cardX = 70;
+        const cardY = 55;
+        const cardW = 1060;
+        const cardH = 520;
+
         ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.roundRect(70, 70, 1060, 490, 24);
+        ctx.roundRect(cardX, cardY, cardW, cardH, 24);
         ctx.fill();
 
-        // Top purple accent bar
-        ctx.fillStyle = "#673ab7";
+        // Half-cut / cropped header banner at top
+        const bannerH = 195;
+        ctx.save();
         ctx.beginPath();
-        ctx.roundRect(70, 70, 1060, 22, [24, 24, 0, 0]);
-        ctx.fill();
+        ctx.roundRect(cardX, cardY, cardW, bannerH, [24, 24, 0, 0]);
+        ctx.clip();
 
-        // Badge
-        ctx.fillStyle = "#f3e8fd";
+        const grad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + bannerH);
+        grad.addColorStop(0, tpl.bgStart);
+        grad.addColorStop(1, tpl.bgEnd);
+        ctx.fillStyle = grad;
+        ctx.fillRect(cardX, cardY, cardW, bannerH);
+
+        // Sliced geometric shapes for half-cut banner look
+        ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
         ctx.beginPath();
-        ctx.roundRect(120, 130, 220, 42, 20);
+        ctx.arc(cardX + cardW - 35, cardY + 15, 155, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = "#673ab7";
-        ctx.font = "bold 20px Inter, Arial, sans-serif";
-        ctx.fillText("FORM INVITATION", 145, 158);
 
-        // Title
-        ctx.fillStyle = "#202124";
-        ctx.font = "bold 44px Inter, Arial, sans-serif";
-        const safeTitle = String(title || "Untitled Form").slice(0, 48);
-        ctx.fillText(safeTitle, 120, 235);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+        ctx.beginPath();
+        ctx.moveTo(cardX + cardW - 270, cardY + bannerH);
+        ctx.lineTo(cardX + cardW, cardY + 40);
+        ctx.lineTo(cardX + cardW, cardY + bannerH);
+        ctx.closePath();
+        ctx.fill();
 
-        // Description
-        ctx.fillStyle = "#5f6368";
-        ctx.font = "24px Inter, Arial, sans-serif";
-        const safeDesc = String(description || "Tap the link to fill out this form.").slice(0, 82);
-        ctx.fillText(safeDesc, 120, 295);
+        ctx.fillStyle = tpl.accent;
+        ctx.fillRect(cardX, cardY + bannerH - 10, cardW, 10);
 
-        // Meta info
+        ctx.fillStyle = tpl.tagBg;
+        ctx.beginPath();
+        ctx.roundRect(cardX + 44, cardY + 34, 235, 36, 18);
+        ctx.fill();
+        ctx.fillStyle = tpl.tagText;
+        ctx.font = "bold 17px Inter, Arial, sans-serif";
+        ctx.fillText(tpl.tagLabel, cardX + 66, cardY + 58);
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 42px Inter, Arial, sans-serif";
+        ctx.fillText(String(title || "Untitled Form").slice(0, 44), cardX + 44, cardY + 122);
+
+        ctx.fillStyle = "rgba(255,255,255,0.88)";
+        ctx.font = "20px Inter, Arial, sans-serif";
+        ctx.fillText(`Form #${formId}  •  ${tpl.label}`, cardX + 44, cardY + 162);
+        ctx.restore();
+
+        const descText =
+          String(description || "").trim() ||
+          "Please open the form link to submit your response.";
         ctx.fillStyle = "#3c4043";
-        ctx.font = "600 22px Inter, Arial, sans-serif";
-        const metaText = `Form ID: #${formId}   •   ${qCount > 0 ? `${qCount} Questions` : "Open Form"}`;
-        ctx.fillText(metaText, 120, 385);
+        ctx.font = "24px Inter, Arial, sans-serif";
+        ctx.fillText(descText.slice(0, 78), cardX + 44, cardY + bannerH + 68);
+        if (descText.length > 78) {
+          ctx.fillText(descText.slice(78, 156), cardX + 44, cardY + bannerH + 104);
+        }
 
-        // Footer link hint
-        ctx.fillStyle = "#673ab7";
-        ctx.font = "500 20px Inter, Arial, sans-serif";
-        ctx.fillText("Fill & Submit Online • Powered by FormAdmin", 120, 495);
+        ctx.fillStyle = "#f8f9fa";
+        ctx.beginPath();
+        ctx.roundRect(cardX + 44, cardY + bannerH + 145, 240, 46, 10);
+        ctx.fill();
+        ctx.fillStyle = "#202124";
+        ctx.font = "600 20px Inter, Arial, sans-serif";
+        ctx.fillText(
+          qCount > 0 ? `${qCount} Questions` : "Interactive Form",
+          cardX + 64,
+          cardY + bannerH + 175
+        );
 
-        canvas.toBlob((blob) => resolve(blob), "image/png");
+        ctx.fillStyle = "#f8f9fa";
+        ctx.beginPath();
+        ctx.roundRect(cardX + 304, cardY + bannerH + 145, 340, 46, 10);
+        ctx.fill();
+        ctx.fillStyle = tpl.accent;
+        ctx.font = "600 20px Inter, Arial, sans-serif";
+        ctx.fillText("Tap Link to Fill Form", cardX + 324, cardY + bannerH + 175);
+
+        ctx.strokeStyle = "#e8eaed";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cardX + 44, cardY + cardH - 64);
+        ctx.lineTo(cardX + cardW - 44, cardY + cardH - 64);
+        ctx.stroke();
+
+        ctx.fillStyle = "#5f6368";
+        ctx.font = "19px Inter, Arial, sans-serif";
+        ctx.fillText("Direct Form Link • FormAdmin", cardX + 44, cardY + cardH - 28);
+
+        canvas.toBlob(
+          (blob) => resolve({ blob, templateName: tpl.label }),
+          "image/png"
+        );
       } catch {
-        resolve(null);
+        resolve({ blob: null, templateName: "Classic Form Template" });
       }
     });
   };
@@ -222,58 +387,63 @@ export const AdminForms = () => {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleShareWithImage = async (formId, title = "Form", description = "", qCount = 0) => {
+  const openShareComposer = async (formId, title = "Form", description = "", qCount = 0) => {
     if (!formId) {
       triggerToast("Form ID missing!", "error");
       return;
     }
+    setOpenShareMenuKey(null);
     const shareUrl = getShareUrl(formId);
-    const shareText = `Please fill out "${title}":\n${shareUrl}`;
-    const blob = await generateFormShareImageBlob(formId, title, description, qCount);
+    const shareText = `Please fill out "${title || "Form"}":\n${shareUrl}`;
+    const { blob, templateName } = await generateFormShareImageBlob(
+      formId,
+      title,
+      description,
+      qCount
+    );
+    const imageUrl = blob ? URL.createObjectURL(blob) : "";
 
-    if (blob && navigator.share) {
-      const file = new File([blob], `form-${formId}.png`, { type: "image/png" });
-      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-        try {
-          await navigator.share({
-            title,
-            text: shareText,
-            files: [file],
-            url: shareUrl,
-          });
-          triggerToast("Form image & link shared!");
-          return;
-        } catch (err) {
-          if (err?.name === "AbortError") return;
-        }
-      }
-    }
-
-    // Fallback: download preview image + copy share text
-    if (blob) {
-      downloadBlobFile(blob, `form-${formId}-preview.png`);
-    }
-    try {
-      await navigator.clipboard.writeText(shareText);
-      triggerToast("Form image downloaded & share link copied!");
-    } catch {
-      triggerToast("Form image downloaded!");
-    }
+    setShareModal((prev) => {
+      if (prev.imageUrl) URL.revokeObjectURL(prev.imageUrl);
+      return {
+        show: true,
+        formId,
+        title: title || "Form",
+        shareUrl,
+        shareText,
+        imageUrl,
+        imageBlob: blob,
+        templateName,
+      };
+    });
   };
 
-  const handleCopyShareLink = async (formId, title = "Form", description = "", qCount = 0) => {
+  const closeShareComposer = () => {
+    setShareModal((prev) => {
+      if (prev.imageUrl) URL.revokeObjectURL(prev.imageUrl);
+      return {
+        show: false,
+        formId: null,
+        title: "",
+        shareUrl: "",
+        shareText: "",
+        imageUrl: "",
+        imageBlob: null,
+        templateName: "Classic Form Template",
+      };
+    });
+  };
+
+  // Copy link + show "Form copied" right below the Copy button
+  const handleCopyLinkWithInlineMsg = async (formId, msgKey) => {
     if (!formId) {
       triggerToast("Form ID missing!", "error");
       return;
     }
+    setOpenShareMenuKey(null);
     const shareUrl = getShareUrl(formId);
-    const blob = await generateFormShareImageBlob(formId, title, description, qCount);
-    if (blob) {
-      downloadBlobFile(blob, `form-${formId}-preview.png`);
-    }
     try {
       await navigator.clipboard.writeText(shareUrl);
-      triggerToast("Link copied & preview image downloaded!");
     } catch {
       const input = document.createElement("input");
       input.value = shareUrl;
@@ -281,23 +451,49 @@ export const AdminForms = () => {
       input.select();
       document.execCommand("copy");
       document.body.removeChild(input);
-      triggerToast("Link copied & preview image downloaded!");
     }
+    setCopiedMsgId(msgKey);
+    setTimeout(() => {
+      setCopiedMsgId((curr) => (curr === msgKey ? null : curr));
+    }, 2500);
   };
 
-  const handleShareWhatsApp = async (formId, title = "Form", description = "", qCount = 0) => {
-    if (!formId) {
-      triggerToast("Form ID missing!", "error");
-      return;
+  const handleShareWhatsAppDirect = (shareText, imageBlob, formId) => {
+    if (imageBlob) {
+      downloadBlobFile(imageBlob, `form-${formId}-card.png`);
     }
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+    window.open(waUrl, "_blank", "noopener,noreferrer");
+  };
+
+  const handleShareImageAndLinkNative = async (
+    formId,
+    title = "Form",
+    description = "",
+    qCount = 0
+  ) => {
     const shareUrl = getShareUrl(formId);
-    const blob = await generateFormShareImageBlob(formId, title, description, qCount);
-    if (blob) {
-      downloadBlobFile(blob, `form-${formId}-preview.png`);
+    const shareText = `Please fill out "${title || "Form"}":\n${shareUrl}`;
+    const { blob } = await generateFormShareImageBlob(formId, title, description, qCount);
+
+    if (blob && navigator.share) {
+      const file = new File([blob], `form-${formId}-card.png`, { type: "image/png" });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({
+            title: title || "Form",
+            text: shareText,
+            files: [file],
+            url: shareUrl,
+          });
+          triggerToast("Form image + link shared!");
+          return;
+        } catch (err) {
+          if (err?.name === "AbortError") return;
+        }
+      }
     }
-    const text = encodeURIComponent(`Please fill out "${title}":\n${shareUrl}`);
-    window.open(`https://wa.me/?text=${text}`, "_blank", "noopener,noreferrer");
-    triggerToast("Preview image downloaded — attach it in WhatsApp!");
+    await openShareComposer(formId, title, description, qCount);
   };
 
   // ==========================================
@@ -319,7 +515,7 @@ export const AdminForms = () => {
     }
   }, [triggerToast]);
 
-  // GET /api/admin-forms/form/:id
+  // GET /api/admin-forms/form/:id?respondentKey=...
   const handleOpenPreview = useCallback(
     async (formId) => {
       if (!formId) {
@@ -328,16 +524,27 @@ export const AdminForms = () => {
       }
       setSelectedFormId(formId);
       setSubmittedSuccess(false);
+      setAlreadyFilled(false);
       setRespondentName("");
       setAnswers({});
       setActiveView("preview");
       setLoading(true);
       try {
-        const res = await api.get(buildEndpoint(`/form/${encodeURIComponent(formId)}`));
+        const rKey = getRespondentKey();
+        const res = await api.get(
+          buildEndpoint(
+            `/form/${encodeURIComponent(formId)}?respondentKey=${encodeURIComponent(rKey)}`
+          )
+        );
         const rawForm = res?.data?.form || res?.data?.data || res?.data;
         if (!rawForm || typeof rawForm !== "object") {
           throw new Error("Invalid form data received");
         }
+        const onlyOnce = isOnlyOnceForm(rawForm);
+        const serverFilled = Boolean(res?.data?.already_filled);
+        const localFilled = onlyOnce && hasLocalFilledFlag(formId);
+        setAlreadyFilled(onlyOnce && (serverFilled || localFilled));
+
         setPreviewForm({
           ...rawForm,
           questions: normalizeQuestions(rawForm.questions),
@@ -369,7 +576,7 @@ export const AdminForms = () => {
       triggerToast("Form ID missing!", "error");
       return;
     }
-    const nextActiveState = isFormClosed(form); // if closed, reopen (true); if open, close (false)
+    const nextActiveState = isFormClosed(form);
     setLoading(true);
     try {
       const res = await api.put(buildEndpoint(`/update/${encodeURIComponent(fId)}`), {
@@ -572,6 +779,7 @@ export const AdminForms = () => {
   const handleOpenCreate = () => {
     setFormTitle("");
     setFormDescription("");
+    setAllowMultiple(true);
     setBulkRawText("");
     setShowBulkBox(false);
     setQuestions([
@@ -690,6 +898,7 @@ export const AdminForms = () => {
     const payload = {
       title: formTitle.trim(),
       description: formDescription.trim(),
+      allow_multiple: Boolean(allowMultiple),
       questions: formattedQuestions,
     };
 
@@ -739,6 +948,12 @@ export const AdminForms = () => {
       return;
     }
 
+    if (isOnlyOnceForm(previewForm) && (alreadyFilled || hasLocalFilledFlag(fId))) {
+      setAlreadyFilled(true);
+      triggerToast("Already filled — multiple submissions are not allowed.", "error");
+      return;
+    }
+
     const formQuestions = normalizeQuestions(previewForm.questions);
     const answersObject = {};
 
@@ -769,6 +984,7 @@ export const AdminForms = () => {
 
     const payload = {
       respondent_name: respondentName.trim() || null,
+      respondent_key: getRespondentKey(),
       answers: answersObject,
     };
 
@@ -779,19 +995,29 @@ export const AdminForms = () => {
         payload
       );
       const respId = getResponseId(res?.data?.response || res?.data);
+      if (isOnlyOnceForm(previewForm)) {
+        setLocalFilledFlag(fId);
+        setAlreadyFilled(true);
+      }
       setSubmittedSuccess(true);
       triggerToast(
         respId ? `Response submitted (ID: ${respId})` : "Response submitted successfully!"
       );
     } catch (error) {
-      triggerToast(error?.response?.data?.message || "Failed to submit response", "error");
+      if (error?.response?.status === 409 || error?.response?.data?.already_filled) {
+        setLocalFilledFlag(fId);
+        setAlreadyFilled(true);
+        triggerToast("Already filled!", "error");
+      } else {
+        triggerToast(error?.response?.data?.message || "Failed to submit response", "error");
+      }
     } finally {
       setLoading(false);
     }
   };
 
   // ==========================================
-  // 5. FORM RESPONSES & PDF DOWNLOAD HANDLERS
+  // 5. FORM RESPONSES & COLOURED TABULAR PDF
   // ==========================================
   const handleOpenResponses = async (form) => {
     const fId = typeof form === "object" ? getFormId(form) : form;
@@ -833,7 +1059,6 @@ export const AdminForms = () => {
     }
   };
 
-  // DELETE /api/admin-forms/response/:responseId
   const handleDeleteResponseClick = (resp) => {
     const rId = typeof resp === "object" ? getResponseId(resp) : resp;
     if (!rId) {
@@ -870,8 +1095,6 @@ export const AdminForms = () => {
     return String(val);
   };
 
-  // Generate & download clean PDF for a single response
-// Generate & download coloured tabular PDF for a single response
   const handleDownloadResponsePdf = (resp, rIdx) => {
     try {
       const rId = getResponseId(resp) ?? rIdx + 1;
@@ -880,7 +1103,6 @@ export const AdminForms = () => {
       const dateStr = subDate ? new Date(subDate).toLocaleString() : "N/A";
       const formTitleClean = responsesFormTitle || "Untitled Form";
 
-      // Convert non-ASCII safely for standard PDF Helvetica font
       const toPdfSafe = (val) =>
         String(val ?? "-")
           .replace(/[^\x20-\x7E]/g, " ")
@@ -888,13 +1110,12 @@ export const AdminForms = () => {
           .replace(/\(/g, "\\(")
           .replace(/\)/g, "\\)");
 
-      // PDF coordinates: width = 612pt, height = 792pt (top = 792, bottom = 0)
       const pageWidth = 612;
       const marginX = 36;
-      const tableWidth = pageWidth - marginX * 2; // 540pt
-      const col1W = 36; // #
-      const col2W = 224; // Question
-      const col3W = 280; // Answer
+      const tableWidth = pageWidth - marginX * 2;
+      const col1W = 36;
+      const col2W = 224;
+      const col3W = 280;
 
       const wrapText = (text, maxChars) => {
         const clean = String(text ?? "-").trim() || "-";
@@ -925,14 +1146,9 @@ export const AdminForms = () => {
       };
 
       const ops = [];
-
       const drawRect = (x, yBottom, w, h, fillRgb, strokeRgb, lineWidth = 0.8) => {
-        if (fillRgb) {
-          ops.push(`${fillRgb[0]} ${fillRgb[1]} ${fillRgb[2]} rg`);
-        }
-        if (strokeRgb) {
-          ops.push(`${lineWidth} w ${strokeRgb[0]} ${strokeRgb[1]} ${strokeRgb[2]} RG`);
-        }
+        if (fillRgb) ops.push(`${fillRgb[0]} ${fillRgb[1]} ${fillRgb[2]} rg`);
+        if (strokeRgb) ops.push(`${lineWidth} w ${strokeRgb[0]} ${strokeRgb[1]} ${strokeRgb[2]} RG`);
         ops.push(`${x} ${yBottom} ${w} ${h} re ${fillRgb && strokeRgb ? "B" : fillRgb ? "f" : "S"}`);
       };
 
@@ -945,19 +1161,16 @@ export const AdminForms = () => {
         ops.push("ET");
       };
 
-      // 1. Coloured Top Header Banner (Deep Purple)
       drawRect(marginX, 706, tableWidth, 58, [0.40, 0.23, 0.72], [0.32, 0.17, 0.60], 1);
       drawText("FORM RESPONSE REPORT", marginX + 16, 742, "F2", 15, [1, 1, 1]);
       drawText(formTitleClean, marginX + 16, 720, "F1", 11, [0.95, 0.91, 1]);
 
-      // 2. Coloured Info Strip (Light Lavender)
       drawRect(marginX, 662, tableWidth, 38, [0.95, 0.91, 0.99], [0.78, 0.70, 0.92], 0.8);
       drawText(`Response ID: #${rId}`, marginX + 12, 685, "F2", 9.5, [0.29, 0.08, 0.55]);
       drawText(`Form ID: #${selectedFormId}`, marginX + 150, 685, "F2", 9.5, [0.29, 0.08, 0.55]);
       drawText(`Submitted: ${dateStr}`, marginX + 275, 685, "F1", 9, [0.24, 0.25, 0.27]);
       drawText(`Respondent: ${name}`, marginX + 12, 670, "F2", 9.5, [0.12, 0.13, 0.15]);
 
-      // 3. Table Header Row
       let cursorY = 646;
       const headerH = 26;
       const drawTableHeader = (yTop) => {
@@ -965,7 +1178,6 @@ export const AdminForms = () => {
         drawRect(marginX, yBot, col1W, headerH, [0.32, 0.17, 0.60], [0.25, 0.13, 0.48], 0.8);
         drawRect(marginX + col1W, yBot, col2W, headerH, [0.40, 0.23, 0.72], [0.25, 0.13, 0.48], 0.8);
         drawRect(marginX + col1W + col2W, yBot, col3W, headerH, [0.36, 0.20, 0.66], [0.25, 0.13, 0.48], 0.8);
-
         drawText("#", marginX + 13, yBot + 9, "F2", 10, [1, 1, 1]);
         drawText("Question", marginX + col1W + 10, yBot + 9, "F2", 10, [1, 1, 1]);
         drawText("Answer", marginX + col1W + col2W + 10, yBot + 9, "F2", 10, [1, 1, 1]);
@@ -974,7 +1186,6 @@ export const AdminForms = () => {
 
       cursorY = drawTableHeader(cursorY);
 
-      // 4. Table Rows (Question + Answer with alternating colours)
       const listQs =
         Array.isArray(responsesQuestions) && responsesQuestions.length > 0
           ? responsesQuestions
@@ -1019,18 +1230,9 @@ export const AdminForms = () => {
         cursorY = yBot;
       });
 
-      // Footer note
-      drawText(
-        "Generated by FormAdmin • Tabular Response Export",
-        marginX,
-        30,
-        "F1",
-        8.5,
-        [0.45, 0.47, 0.50]
-      );
+      drawText("Generated by FormAdmin • Tabular Response Export", marginX, 30, "F1", 8.5, [0.45, 0.47, 0.50]);
 
       const streamContent = ops.join("\n");
-
       const objects = [
         "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
         "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
@@ -1060,8 +1262,9 @@ export const AdminForms = () => {
       triggerToast("Failed to generate PDF", "error");
     }
   };
+
   // ==========================================
-  // INLINE STYLES (Google Forms Inspired UI)
+  // INLINE STYLES
   // ==========================================
   const styles = {
     wrapper: {
@@ -1264,8 +1467,8 @@ export const AdminForms = () => {
       gap: "8px",
       borderTop: "1px solid #f1f3f4",
       paddingTop: "14px",
+      position: "relative",
     },
-    // Increased width for Form Builder & Preview
     builderContainer: {
       maxWidth: "960px",
       width: "100%",
@@ -1426,72 +1629,118 @@ export const AdminForms = () => {
       fontWeight: "600",
       fontSize: "16px",
     },
+    copiedSubText: {
+      fontSize: "11px",
+      color: "#137333",
+      fontWeight: "600",
+      marginTop: "3px",
+    },
+    shareDropdown: {
+      position: "absolute",
+      top: "100%",
+      left: 0,
+      marginTop: "6px",
+      backgroundColor: "#ffffff",
+      border: "1px solid #dadce0",
+      borderRadius: "8px",
+      boxShadow: "0 6px 18px rgba(0,0,0,0.14)",
+      padding: "6px",
+      zIndex: 50,
+      display: "flex",
+      flexDirection: "column",
+      gap: "4px",
+      minWidth: "185px",
+    },
+    dropdownItemBtn: {
+      background: "none",
+      border: "none",
+      padding: "8px 12px",
+      textAlign: "left",
+      fontSize: "13px",
+      color: "#202124",
+      borderRadius: "6px",
+      cursor: "pointer",
+      fontWeight: "500",
+    },
   };
 
   return (
-    <div style={styles.wrapper}>
-      {/* LEFT SIDEBAR NAVIGATION */}
-      <aside style={styles.sidebar}>
-        <div style={styles.brand}>
-          <div style={styles.brandIcon}>F</div>
-          <div>
-            <h2 style={styles.brandTitle}>FormAdmin</h2>
-            <span style={{ fontSize: "11px", color: "#5f6368" }}>Management Workspace</span>
-          </div>
-        </div>
-
-        <button
-          style={styles.navItem(activeView === "dashboard")}
-          onClick={() => {
-            window.history.replaceState({}, "", window.location.pathname);
-            setActiveView("dashboard");
-            fetchForms();
-          }}
-        >
-          <span>📋</span> All Forms Dashboard
-        </button>
-
-        <button style={styles.navItem(activeView === "create")} onClick={handleOpenCreate}>
-          <span>➕</span> Create New Form
-        </button>
-
-        {selectedFormId && (
-          <>
-            <div
-              style={{
-                fontSize: "11px",
-                fontWeight: "600",
-                color: "#80868b",
-                textTransform: "uppercase",
-                margin: "20px 8px 8px 8px",
-              }}
-            >
-              Active Form (#{selectedFormId})
+    <div
+      style={{
+        ...styles.wrapper,
+        justifyContent: isPublicFormView ? "center" : "flex-start",
+      }}
+    >
+      {/* LEFT SIDEBAR NAVIGATION (Hidden when opened via ?formId=...) */}
+      {!isPublicFormView && (
+        <aside style={styles.sidebar}>
+          <div style={styles.brand}>
+            <div style={styles.brandIcon}>F</div>
+            <div>
+              <h2 style={styles.brandTitle}>FormAdmin</h2>
+              <span style={{ fontSize: "11px", color: "#5f6368" }}>Management Workspace</span>
             </div>
-            <button
-              style={styles.navItem(activeView === "preview")}
-              onClick={() => handleOpenPreview(selectedFormId)}
-            >
-              <span>👁️</span> Form Preview
-            </button>
-            <button
-              style={styles.navItem(activeView === "responses")}
-              onClick={() =>
-                handleOpenResponses({
-                  id: selectedFormId,
-                  title: responsesFormTitle || previewForm?.title || "Form Responses",
-                  questions: previewForm?.questions || responsesQuestions,
-                })
-              }
-            >
-              <span>📊</span> View Responses
-            </button>
-          </>
-        )}
-      </aside>
+          </div>
+
+          <button
+            style={styles.navItem(activeView === "dashboard")}
+            onClick={() => {
+              window.history.replaceState({}, "", window.location.pathname);
+              setActiveView("dashboard");
+              fetchForms();
+            }}
+          >
+            <span>📋</span> All Forms Dashboard
+          </button>
+
+          <button style={styles.navItem(activeView === "create")} onClick={handleOpenCreate}>
+            <span>➕</span> Create New Form
+          </button>
+
+          {selectedFormId && (
+            <>
+              <div
+                style={{
+                  fontSize: "11px",
+                  fontWeight: "600",
+                  color: "#80868b",
+                  textTransform: "uppercase",
+                  margin: "20px 8px 8px 8px",
+                }}
+              >
+                Active Form (#{selectedFormId})
+              </div>
+              <button
+                style={styles.navItem(activeView === "preview")}
+                onClick={() => handleOpenPreview(selectedFormId)}
+              >
+                <span>👁️</span> Form Preview
+              </button>
+              <button
+                style={styles.navItem(activeView === "responses")}
+                onClick={() =>
+                  handleOpenResponses({
+                    id: selectedFormId,
+                    title: responsesFormTitle || previewForm?.title || "Form Responses",
+                    questions: previewForm?.questions || responsesQuestions,
+                  })
+                }
+              >
+                <span>📊</span> View Responses
+              </button>
+            </>
+          )}
+        </aside>
+      )}
 
       {/* MAIN CONTENT AREA */}
-      <main style={styles.main}>
+      <main
+        style={{
+          ...styles.main,
+          width: isPublicFormView ? "100%" : "auto",
+          maxWidth: isPublicFormView ? "1020px" : "100%",
+        }}
+      >
         {loading && <div style={styles.loaderOverlay}>Loading data from server...</div>}
 
         {/* ==============================================================
@@ -1503,7 +1752,7 @@ export const AdminForms = () => {
               <div>
                 <h1 style={styles.pageTitle}>My Forms</h1>
                 <p style={styles.pageSubtitle}>
-                  Create, close/reopen, share with preview image, and view responses
+                  Create, close/reopen, set once/multiple fill, share with template image
                 </p>
               </div>
               <button style={styles.primaryBtn} onClick={handleOpenCreate}>
@@ -1535,6 +1784,7 @@ export const AdminForms = () => {
                 {forms.map((form, idx) => {
                   const fId = getFormId(form);
                   const closed = isFormClosed(form);
+                  const onlyOnce = isOnlyOnceForm(form);
                   const createdDate = form?.created_at || form?.createdAt;
                   const totalResponses =
                     form?.total_responses ??
@@ -1542,6 +1792,8 @@ export const AdminForms = () => {
                     form?.responsesCount ??
                     (Array.isArray(form?.responses) ? form.responses.length : 0);
                   const qCount = normalizeQuestions(form?.questions).length;
+                  const copyKey = `card-copy-${fId ?? idx}`;
+                  const shareMenuKey = `card-share-${fId ?? idx}`;
 
                   return (
                     <div key={fId ?? `form_card_${idx}`} style={styles.formCard(closed)}>
@@ -1553,14 +1805,20 @@ export const AdminForms = () => {
                             alignItems: "center",
                             gap: "8px",
                             marginBottom: "6px",
+                            flexWrap: "wrap",
                           }}
                         >
                           <h3 style={{ ...styles.cardTitle, margin: 0 }}>
                             {form?.title || "Untitled Form"}
                           </h3>
-                          <span style={closed ? styles.closedBadge : styles.badge}>
-                            {closed ? "Closed" : "Open"}
-                          </span>
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            <span style={styles.badge}>
+                              {onlyOnce ? "Only Once" : "Multiple"}
+                            </span>
+                            <span style={closed ? styles.closedBadge : styles.badge}>
+                              {closed ? "Closed" : "Open"}
+                            </span>
+                          </div>
                         </div>
                         <p style={styles.cardDesc}>
                           {form?.description || "No description provided."}
@@ -1591,30 +1849,78 @@ export const AdminForms = () => {
                           >
                             Preview
                           </button>
-                          <button
-                            style={styles.secondaryBtn}
-                            onClick={() =>
-                              handleShareWithImage(fId, form?.title, form?.description, qCount)
-                            }
-                          >
-                            Share + Image
-                          </button>
-                          <button
-                            style={styles.whatsappBtn}
-                            onClick={() =>
-                              handleShareWhatsApp(fId, form?.title, form?.description, qCount)
-                            }
-                          >
-                            WhatsApp
-                          </button>
-                          <button
-                            style={styles.secondaryBtn}
-                            onClick={() =>
-                              handleCopyShareLink(fId, form?.title, form?.description, qCount)
-                            }
-                          >
-                            Copy Link
-                          </button>
+
+                          {/* Share with dropdown */}
+                          <div style={{ position: "relative" }}>
+                            <button
+                              type="button"
+                              style={styles.secondaryBtn}
+                              onClick={() =>
+                                setOpenShareMenuKey((prev) =>
+                                  prev === shareMenuKey ? null : shareMenuKey
+                                )
+                              }
+                            >
+                              Share with ▾
+                            </button>
+                            {openShareMenuKey === shareMenuKey && (
+                              <div style={styles.shareDropdown}>
+                                <button
+                                  type="button"
+                                  style={styles.dropdownItemBtn}
+                                  onClick={() =>
+                                    openShareComposer(
+                                      fId,
+                                      form?.title,
+                                      form?.description,
+                                      qCount
+                                    )
+                                  }
+                                >
+                                  💬 WhatsApp + Template Image
+                                </button>
+                                <button
+                                  type="button"
+                                  style={styles.dropdownItemBtn}
+                                  onClick={() => {
+                                    setOpenShareMenuKey(null);
+                                    handleShareImageAndLinkNative(
+                                      fId,
+                                      form?.title,
+                                      form?.description,
+                                      qCount
+                                    );
+                                  }}
+                                >
+                                  🖼️ Share Image + Link
+                                </button>
+                                <button
+                                  type="button"
+                                  style={styles.dropdownItemBtn}
+                                  onClick={() =>
+                                    handleCopyLinkWithInlineMsg(fId, copyKey)
+                                  }
+                                >
+                                  🔗 Copy Form Link
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Copy button + inline "Form copied" message just below */}
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            <button
+                              type="button"
+                              style={styles.secondaryBtn}
+                              onClick={() => handleCopyLinkWithInlineMsg(fId, copyKey)}
+                            >
+                              Copy
+                            </button>
+                            {copiedMsgId === copyKey && (
+                              <span style={styles.copiedSubText}>Form copied</span>
+                            )}
+                          </div>
+
                           <button
                             style={styles.secondaryBtn}
                             onClick={() => handleToggleCloseForm(form)}
@@ -1638,7 +1944,7 @@ export const AdminForms = () => {
         )}
 
         {/* ==============================================================
-            VIEW 2: CREATE FORM BUILDER + SMART BULK PASTE
+            VIEW 2: CREATE FORM BUILDER + ONLY ONCE / MULTIPLE + BULK PASTE
         ============================================================== */}
         {!loading && activeView === "create" && (
           <div style={styles.builderContainer}>
@@ -1646,7 +1952,7 @@ export const AdminForms = () => {
               <div>
                 <h1 style={styles.pageTitle}>Form Builder</h1>
                 <p style={styles.pageSubtitle}>
-                  Add manually or paste ChatGPT MCQs for auto type detection
+                  Configure single/multiple submission, paste MCQs, and create form
                 </p>
               </div>
               <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
@@ -1764,7 +2070,7 @@ export const AdminForms = () => {
               <div style={styles.gFormHeaderCard}>
                 <input
                   type="text"
-                  placeholder="Form Title (e.g., Student Feedback)"
+                  placeholder="Form Title (e.g., Student Feedback / Quiz)"
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
                   style={styles.titleInput}
@@ -1777,6 +2083,31 @@ export const AdminForms = () => {
                   onChange={(e) => setFormDescription(e.target.value)}
                   style={styles.descInput}
                 />
+
+                <div
+                  style={{
+                    marginTop: "18px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "12px",
+                    paddingTop: "14px",
+                    borderTop: "1px solid #f1f3f4",
+                  }}
+                >
+                  <span style={{ fontSize: "14px", fontWeight: "500", color: "#3c4043" }}>
+                    Submission Limit per User:
+                  </span>
+                  <select
+                    value={allowMultiple ? "multiple" : "once"}
+                    onChange={(e) => setAllowMultiple(e.target.value === "multiple")}
+                    style={styles.selectBox}
+                  >
+                    <option value="multiple">Multiple times (Allowed)</option>
+                    <option value="once">Only once (Block if already filled)</option>
+                  </select>
+                </div>
               </div>
 
               {questions.map((q, index) => {
@@ -1944,83 +2275,105 @@ export const AdminForms = () => {
         ============================================================== */}
         {!loading && activeView === "preview" && previewForm && (
           <div style={styles.builderContainer}>
-            <div
-              style={{
-                backgroundColor: "#ffffff",
-                border: "1px solid #dadce0",
-                borderRadius: "8px",
-                padding: "14px 20px",
-                marginBottom: "20px",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: "12px",
-              }}
-            >
-              <div style={{ fontSize: "13px", color: "#3c4043", wordBreak: "break-all" }}>
-                <strong>Public Share Link (#{selectedFormId}):</strong>{" "}
-                <span style={{ color: "#673ab7" }}>{getShareUrl(selectedFormId)}</span>
+            {/* Admin toolbar only shown when NOT opened via ?formId=... */}
+            {!isPublicFormView && (
+              <div
+                style={{
+                  backgroundColor: "#ffffff",
+                  border: "1px solid #dadce0",
+                  borderRadius: "8px",
+                  padding: "14px 20px",
+                  marginBottom: "20px",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                  position: "relative",
+                }}
+              >
+                <div style={{ fontSize: "13px", color: "#3c4043", wordBreak: "break-all" }}>
+                  <strong>Public Share Link (#{selectedFormId}):</strong>{" "}
+                  <span style={{ color: "#673ab7" }}>{getShareUrl(selectedFormId)}</span>
+                </div>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "flex-start" }}>
+                  <div style={{ position: "relative" }}>
+                    <button
+                      type="button"
+                      style={styles.secondaryBtn}
+                      onClick={() =>
+                        setOpenShareMenuKey((prev) =>
+                          prev === "preview-share" ? null : "preview-share"
+                        )
+                      }
+                    >
+                      Share with ▾
+                    </button>
+                    {openShareMenuKey === "preview-share" && (
+                      <div style={styles.shareDropdown}>
+                        <button
+                          type="button"
+                          style={styles.dropdownItemBtn}
+                          onClick={() =>
+                            openShareComposer(
+                              selectedFormId,
+                              previewForm?.title,
+                              previewForm?.description,
+                              normalizeQuestions(previewForm?.questions).length
+                            )
+                          }
+                        >
+                          💬 WhatsApp + Template Image
+                        </button>
+                        <button
+                          type="button"
+                          style={styles.dropdownItemBtn}
+                          onClick={() => {
+                            setOpenShareMenuKey(null);
+                            handleShareImageAndLinkNative(
+                              selectedFormId,
+                              previewForm?.title,
+                              previewForm?.description,
+                              normalizeQuestions(previewForm?.questions).length
+                            );
+                          }}
+                        >
+                          🖼️ Share Image + Link
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column" }}>
+                    <button
+                      type="button"
+                      style={styles.secondaryBtn}
+                      onClick={() => handleCopyLinkWithInlineMsg(selectedFormId, "preview-copy")}
+                    >
+                      Copy
+                    </button>
+                    {copiedMsgId === "preview-copy" && (
+                      <span style={styles.copiedSubText}>Form copied</span>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    style={styles.secondaryBtn}
+                    onClick={() => handleToggleCloseForm(previewForm)}
+                  >
+                    {isFormClosed(previewForm) ? "Reopen Form" : "Close Form"}
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.secondaryBtn}
+                    onClick={() => setActiveView("dashboard")}
+                  >
+                    Back
+                  </button>
+                </div>
               </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <button
-                  type="button"
-                  style={styles.secondaryBtn}
-                  onClick={() =>
-                    handleShareWithImage(
-                      selectedFormId,
-                      previewForm?.title,
-                      previewForm?.description,
-                      normalizeQuestions(previewForm?.questions).length
-                    )
-                  }
-                >
-                  Share + Image
-                </button>
-                <button
-                  type="button"
-                  style={styles.whatsappBtn}
-                  onClick={() =>
-                    handleShareWhatsApp(
-                      selectedFormId,
-                      previewForm?.title,
-                      previewForm?.description,
-                      normalizeQuestions(previewForm?.questions).length
-                    )
-                  }
-                >
-                  WhatsApp
-                </button>
-                <button
-                  type="button"
-                  style={styles.secondaryBtn}
-                  onClick={() =>
-                    handleCopyShareLink(
-                      selectedFormId,
-                      previewForm?.title,
-                      previewForm?.description,
-                      normalizeQuestions(previewForm?.questions).length
-                    )
-                  }
-                >
-                  Copy Link
-                </button>
-                <button
-                  type="button"
-                  style={styles.secondaryBtn}
-                  onClick={() => handleToggleCloseForm(previewForm)}
-                >
-                  {isFormClosed(previewForm) ? "Reopen Form" : "Close Form"}
-                </button>
-                <button
-                  type="button"
-                  style={styles.secondaryBtn}
-                  onClick={() => setActiveView("dashboard")}
-                >
-                  Back
-                </button>
-              </div>
-            </div>
+            )}
 
             {isFormClosed(previewForm) ? (
               <div style={styles.gFormHeaderCard}>
@@ -2032,6 +2385,17 @@ export const AdminForms = () => {
                   This form is currently closed and no longer accepting responses.
                 </p>
               </div>
+            ) : alreadyFilled ? (
+              <div style={styles.gFormHeaderCard}>
+                <h2 style={{ margin: "0 0 10px 0", color: "#202124" }}>
+                  {previewForm?.title || "Form"}
+                </h2>
+                <span style={styles.closedBadge}>Already Filled</span>
+                <p style={{ color: "#5f6368", marginTop: "14px", fontSize: "15px" }}>
+                  This form allows only one response per user, and your response is already
+                  recorded.
+                </p>
+              </div>
             ) : submittedSuccess ? (
               <div style={styles.gFormHeaderCard}>
                 <h2 style={{ margin: "0 0 10px 0", color: "#202124" }}>
@@ -2040,17 +2404,19 @@ export const AdminForms = () => {
                 <p style={{ color: "#1e8e3e", fontWeight: "500", marginBottom: "20px" }}>
                   Your response has been recorded.
                 </p>
-                <button
-                  type="button"
-                  style={styles.secondaryBtn}
-                  onClick={() => {
-                    setAnswers({});
-                    setRespondentName("");
-                    setSubmittedSuccess(false);
-                  }}
-                >
-                  Submit another response
-                </button>
+                {!isOnlyOnceForm(previewForm) && (
+                  <button
+                    type="button"
+                    style={styles.secondaryBtn}
+                    onClick={() => {
+                      setAnswers({});
+                      setRespondentName("");
+                      setSubmittedSuccess(false);
+                    }}
+                  >
+                    Submit another response
+                  </button>
+                )}
               </div>
             ) : (
               <form onSubmit={handleSubmitResponse}>
@@ -2239,7 +2605,7 @@ export const AdminForms = () => {
         )}
 
         {/* ==============================================================
-            VIEW 4: FORM RESPONSES TABLE + PDF DOWNLOAD
+            VIEW 4: FORM RESPONSES TABLE + COLOURED PDF DOWNLOAD
         ============================================================== */}
         {!loading && activeView === "responses" && (
           <div>
@@ -2250,16 +2616,34 @@ export const AdminForms = () => {
                   <span style={styles.badge}>{responsesData.length} Total Responses</span>
                 </div>
                 <p style={styles.pageSubtitle}>
-                  Form ID: #{selectedFormId} · Download any response as PDF
+                  Form ID: #{selectedFormId} · Download any response as coloured tabular PDF
                 </p>
               </div>
-              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "flex-start" }}>
                 <button
                   style={styles.whatsappBtn}
-                  onClick={() => handleShareWhatsApp(selectedFormId, responsesFormTitle)}
+                  onClick={() =>
+                    openShareComposer(
+                      selectedFormId,
+                      responsesFormTitle,
+                      "",
+                      responsesQuestions.length
+                    )
+                  }
                 >
-                  WhatsApp Share
+                  Share with WhatsApp
                 </button>
+                <div style={{ display: "flex", flexDirection: "column" }}>
+                  <button
+                    style={styles.secondaryBtn}
+                    onClick={() => handleCopyLinkWithInlineMsg(selectedFormId, "resp-copy")}
+                  >
+                    Copy
+                  </button>
+                  {copiedMsgId === "resp-copy" && (
+                    <span style={styles.copiedSubText}>Form copied</span>
+                  )}
+                </div>
                 <button
                   style={styles.secondaryBtn}
                   onClick={() => handleOpenPreview(selectedFormId)}
@@ -2302,15 +2686,22 @@ export const AdminForms = () => {
                 >
                   <button
                     style={styles.whatsappBtn}
-                    onClick={() => handleShareWhatsApp(selectedFormId, responsesFormTitle)}
+                    onClick={() =>
+                      openShareComposer(
+                        selectedFormId,
+                        responsesFormTitle,
+                        "",
+                        responsesQuestions.length
+                      )
+                    }
                   >
-                    Share on WhatsApp
+                    Share with WhatsApp
                   </button>
                   <button
                     style={styles.secondaryBtn}
-                    onClick={() => handleCopyShareLink(selectedFormId, responsesFormTitle)}
+                    onClick={() => handleCopyLinkWithInlineMsg(selectedFormId, "empty-resp-copy")}
                   >
-                    Copy Shareable Link
+                    Copy
                   </button>
                 </div>
               </div>
@@ -2374,6 +2765,125 @@ export const AdminForms = () => {
           </div>
         )}
       </main>
+
+      {/* SHARE WITH MODAL (Half-cut Header Template Image + Link + WhatsApp) */}
+      {shareModal.show && (
+        <div style={styles.modalOverlay}>
+          <div style={{ ...styles.modalBox, maxWidth: "540px" }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "10px",
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "18px", color: "#202124" }}>
+                  Share with Image + Link
+                </h3>
+                <span style={{ fontSize: "12px", color: "#673ab7", fontWeight: "600" }}>
+                  {shareModal.templateName}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={closeShareComposer}
+                style={{
+                  background: "none",
+                  border: "none",
+                  fontSize: "18px",
+                  cursor: "pointer",
+                  color: "#5f6368",
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {shareModal.imageUrl && (
+              <img
+                src={shareModal.imageUrl}
+                alt="Form Template Preview"
+                style={{
+                  width: "100%",
+                  borderRadius: "8px",
+                  border: "1px solid #dadce0",
+                  marginBottom: "12px",
+                  display: "block",
+                }}
+              />
+            )}
+
+            <div
+              style={{
+                backgroundColor: "#f8f9fa",
+                border: "1px solid #e0e0e0",
+                borderRadius: "8px",
+                padding: "10px 12px",
+                fontSize: "12.5px",
+                color: "#202124",
+                whiteSpace: "pre-line",
+                wordBreak: "break-all",
+                marginBottom: "16px",
+              }}
+            >
+              {shareModal.shareText}
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", justifyContent: "flex-end" }}>
+              {shareModal.imageBlob && (
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={() => {
+                    downloadBlobFile(shareModal.imageBlob, `form-${shareModal.formId}-card.png`);
+                    triggerToast("Template image downloaded!");
+                  }}
+                >
+                  Download Image
+                </button>
+              )}
+              <button
+                type="button"
+                style={styles.secondaryBtn}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(shareModal.shareText);
+                    triggerToast("Message + link copied!");
+                  } catch {
+                    triggerToast("Copy failed", "error");
+                  }
+                }}
+              >
+                Copy Link + Text
+              </button>
+              <button
+                type="button"
+                style={styles.whatsappBtn}
+                onClick={() =>
+                  handleShareWhatsAppDirect(
+                    shareModal.shareText,
+                    shareModal.imageBlob,
+                    shareModal.formId
+                  )
+                }
+              >
+                Share on WhatsApp
+              </button>
+              <button
+                type="button"
+                style={styles.primaryBtn}
+                onClick={() =>
+                  handleShareImageAndLinkNative(shareModal.formId, shareModal.title)
+                }
+              >
+                Share Image + Link
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CONFIRMATION DIALOG MODAL */}
       {confirmModal.show && (
