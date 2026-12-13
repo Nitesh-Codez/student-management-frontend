@@ -628,22 +628,56 @@ export const AdminForms = () => {
   };
 
 // ==========================================
-  // 2. SMART BULK TEXT PARSER (UNLIMITED OPTIONS + AUTO TYPE)
+  // 2. SMART BULK TEXT PARSER (UNLIMITED + INLINE OPTIONS + AUTO TYPE)
   // ==========================================
   const parseBulkQuestionsText = (rawText) => {
-    const lines = rawText
-      .split(/\r?\n/)
-      .map((l) => cleanLineText(l))
-      .filter((l) => l.length > 0);
+    const safeInput = String(rawText ?? "");
+    if (!safeInput.trim()) {
+      return { parsed: [], detectedTitle: "" };
+    }
+
+    // Split inline options like "E) Foo F) Bar G) Baz" onto separate lines
+    const expandedLines = [];
+    for (const rawLine of safeInput.split(/\r?\n/)) {
+      const cleaned = cleanLineText(rawLine);
+      if (!cleaned) continue;
+
+      const inlineMatches = [
+        ...cleaned.matchAll(/(?:^|\s)([a-zA-Z])\s*[\)\.\:\-]\s+/g),
+      ];
+      if (inlineMatches.length >= 2) {
+        let lastIdx = 0;
+        for (let i = 0; i < inlineMatches.length; i++) {
+          const m = inlineMatches[i];
+          const markerStart = m.index + (m[0].startsWith(" ") ? 1 : 0);
+          if (i === 0 && markerStart > 0) {
+            const prefixText = cleanLineText(cleaned.slice(0, markerStart));
+            if (prefixText) expandedLines.push(prefixText);
+          }
+          const nextMarkerStart =
+            i + 1 < inlineMatches.length
+              ? inlineMatches[i + 1].index +
+                (inlineMatches[i + 1][0].startsWith(" ") ? 1 : 0)
+              : cleaned.length;
+          const optChunk = cleanLineText(cleaned.slice(markerStart, nextMarkerStart));
+          if (optChunk) expandedLines.push(optChunk);
+          lastIdx = nextMarkerStart;
+        }
+        if (lastIdx < cleaned.length) {
+          const tail = cleanLineText(cleaned.slice(lastIdx));
+          if (tail) expandedLines.push(tail);
+        }
+      } else {
+        expandedLines.push(cleaned);
+      }
+    }
 
     const parsed = [];
     let currentQ = null;
     let detectedTitle = "";
     let qCounter = 1;
 
-    // Unlimited letter/bullet options (A-Z, a-z, •, *) when a question is active
     const optionRegex = /^(?:[a-zA-Z]\s*[\)\.\:\-]|[\•\*]\s*)/;
-    // Question starters like Q1., 1., Question 1:
     const questionStartRegex =
       /^(?:Q\s*\d+\s*[\)\.\:\-]?|\d+\s*[\)\.\:]|Question\s*\d+\s*[\:\-\.]?)\s*/i;
     const answerKeyLineRegex =
@@ -673,12 +707,11 @@ export const AdminForms = () => {
         questionText: cleanText,
         type: detectedType,
         required: false,
-        // No upper limit on options; only fallback to ["Option 1"] when none are found
         options: cleanOptions.length > 0 ? cleanOptions : ["Option 1"],
       });
     };
 
-    for (const line of lines) {
+    for (const line of expandedLines) {
       if (answerKeyLineRegex.test(line)) {
         continue;
       }
@@ -697,8 +730,8 @@ export const AdminForms = () => {
       }
 
       const isNumberedQuestion = questionStartRegex.test(line);
-      // Treat as option if current question already exists and line matches letter/bullet option prefix
-      const isOptionLine = Boolean(currentQ) && optionRegex.test(line) && !isNumberedQuestion;
+      const isOptionLine =
+        Boolean(currentQ) && !isNumberedQuestion && optionRegex.test(line);
 
       if (isOptionLine) {
         const optText = cleanLineText(line.replace(optionRegex, ""));
@@ -735,12 +768,13 @@ export const AdminForms = () => {
   };
 
   const handleApplyBulkQuestions = () => {
-    if (!bulkRawText.trim()) {
+    const safeText = String(bulkRawText ?? "");
+    if (!safeText.trim()) {
       triggerToast("Please paste questions or MCQs first.", "error");
       return;
     }
 
-    const { parsed: parsedList, detectedTitle } = parseBulkQuestionsText(bulkRawText);
+    const { parsed: parsedList, detectedTitle } = parseBulkQuestionsText(safeText);
     if (parsedList.length === 0) {
       triggerToast("Could not detect any valid questions from the pasted text.", "error");
       return;
