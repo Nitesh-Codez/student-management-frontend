@@ -627,8 +627,8 @@ export const AdminForms = () => {
     });
   };
 
-  // ==========================================
-  // 2. SMART BULK TEXT PARSER (AUTO TYPE)
+// ==========================================
+  // 2. SMART BULK TEXT PARSER (UNLIMITED OPTIONS + AUTO TYPE)
   // ==========================================
   const parseBulkQuestionsText = (rawText) => {
     const lines = rawText
@@ -641,7 +641,9 @@ export const AdminForms = () => {
     let detectedTitle = "";
     let qCounter = 1;
 
-    const optionRegex = /^(?:[a-dA-D]\s*[\)\.\:\-]|[\•]\s*)/;
+    // Unlimited letter/bullet options (A-Z, a-z, •, *) when a question is active
+    const optionRegex = /^(?:[a-zA-Z]\s*[\)\.\:\-]|[\•\*]\s*)/;
+    // Question starters like Q1., 1., Question 1:
     const questionStartRegex =
       /^(?:Q\s*\d+\s*[\)\.\:\-]?|\d+\s*[\)\.\:]|Question\s*\d+\s*[\:\-\.]?)\s*/i;
     const answerKeyLineRegex =
@@ -671,6 +673,7 @@ export const AdminForms = () => {
         questionText: cleanText,
         type: detectedType,
         required: false,
+        // No upper limit on options; only fallback to ["Option 1"] when none are found
         options: cleanOptions.length > 0 ? cleanOptions : ["Option 1"],
       });
     };
@@ -693,10 +696,11 @@ export const AdminForms = () => {
         continue;
       }
 
-      const isOptionLine = optionRegex.test(line);
       const isNumberedQuestion = questionStartRegex.test(line);
+      // Treat as option if current question already exists and line matches letter/bullet option prefix
+      const isOptionLine = Boolean(currentQ) && optionRegex.test(line) && !isNumberedQuestion;
 
-      if (isOptionLine && currentQ && !isNumberedQuestion) {
+      if (isOptionLine) {
         const optText = cleanLineText(line.replace(optionRegex, ""));
         if (optText) {
           currentQ.options.push(optText);
@@ -772,7 +776,6 @@ export const AdminForms = () => {
     );
     setShowBulkBox(false);
   };
-
   // ==========================================
   // 3. CREATE FORM HANDLERS
   // ==========================================
