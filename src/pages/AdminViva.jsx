@@ -384,14 +384,30 @@ const formatDateTime = (rawDate) => {
 };
 
 const parseTopics = (rawTopics) => {
+  const extractTopicLabel = (item) => {
+    if (!item) return "";
+    if (typeof item === "string") return item.trim();
+    if (typeof item === "object") {
+      return String(
+        item.topic_name ?? item.topicName ?? item.name ?? item.title ?? ""
+      ).trim();
+    }
+    return String(item).trim();
+  };
+
   if (Array.isArray(rawTopics)) {
-    return rawTopics.map((t) => String(t).trim()).filter(Boolean);
+    return rawTopics
+      .map(extractTopicLabel)
+      .filter((t) => t && t !== "[object Object]");
   }
+
   if (typeof rawTopics === "string" && rawTopics.trim()) {
     try {
       const parsed = JSON.parse(rawTopics);
       if (Array.isArray(parsed)) {
-        return parsed.map((t) => String(t).trim()).filter(Boolean);
+        return parsed
+          .map(extractTopicLabel)
+          .filter((t) => t && t !== "[object Object]");
       }
     } catch {
       // fallback to comma-separated string
@@ -399,17 +415,12 @@ const parseTopics = (rawTopics) => {
     return rawTopics
       .split(",")
       .map((t) => t.trim())
-      .filter(Boolean);
+      .filter((t) => t && t !== "[object Object]");
   }
+
   return [];
 };
 
-/**
- * Single source of truth for schedule + status consistency:
- * - If end_date < today, viva CANNOT be Active; it is automatically Expired/Closed.
- * - If status is Active and start_date > today, bucket is "upcoming" and badge shows "Upcoming".
- * - If status is Active and start_date <= today <= end_date, bucket is "active" and badge shows "Active".
- */
 const getEffectiveVivaState = (viva) => {
   const todayStr = getLocalTodayStr();
   const rawStatus = String(viva.status || "Draft").trim();
@@ -608,7 +619,6 @@ function AdminViva() {
 
         setVivas(cleaned);
 
-        // Silently sync any stale "Active" records whose end_date has already passed
         const staleActiveItems = cleaned.filter((v) => v.needsAutoCloseSync);
         if (staleActiveItems.length > 0) {
           Promise.allSettled(
@@ -776,6 +786,54 @@ function AdminViva() {
     setFormModalOpen(true);
   };
 
+  const populateFormFromViva = (sourceItem, hasCustomPrompt = false) => {
+    const normalized = normalizeViva(sourceItem);
+    const validClass = SUBJECTS_BY_CLASS[normalized.class_name]
+      ? normalized.class_name
+      : "10th";
+    const classSubjects = SUBJECTS_BY_CLASS[validClass] || [];
+    const validSubject =
+      classSubjects.find(
+        (s) => s.toLowerCase() === String(normalized.subject || "").toLowerCase()
+      ) ||
+      classSubjects[0] ||
+      "";
+
+    const matchedStatus =
+      STATUS_OPTIONS.find(
+        (st) => st.toLowerCase() === String(normalized.status || "").toLowerCase()
+      ) || "Draft";
+
+    setFormData({
+      title: normalized.title,
+      class_name: validClass,
+      subject: validSubject,
+      description: normalized.description,
+      topics: normalized.topics,
+      topicInput: "",
+      ai_prompt:
+        normalized.ai_prompt ||
+        buildAiExaminerPrompt({
+          title: normalized.title,
+          className: validClass,
+          subject: validSubject,
+          topics: normalized.topics,
+          difficulty: normalized.difficulty,
+          totalQuestions: normalized.total_questions,
+        }),
+      start_date: normalized.start_date,
+      end_date: normalized.end_date,
+      total_questions: normalized.total_questions,
+      duration_minutes: normalized.duration_minutes,
+      difficulty: DIFFICULTY_OPTIONS.includes(normalized.difficulty)
+        ? normalized.difficulty
+        : "Medium",
+      attempt_limit: normalized.attempt_limit,
+      status: matchedStatus,
+    });
+    setPromptManuallyEdited(hasCustomPrompt);
+  };
+
   const openEditModal = async (vivaItem) => {
     if (!vivaItem?.id) return;
     setEditingVivaId(vivaItem.id);
@@ -786,55 +844,17 @@ function AdminViva() {
 
     try {
       const res = await api.get(`/api/admin/viva/${vivaItem.id}`);
-      const rawItem = res.data?.viva || res.data?.data || res.data || vivaItem;
-      const normalized = normalizeViva(rawItem);
-      const validClass = SUBJECTS_BY_CLASS[normalized.class_name]
-        ? normalized.class_name
-        : "10th";
-      const classSubjects = SUBJECTS_BY_CLASS[validClass] || [];
-      const validSubject =
-        classSubjects.find(
-          (s) => s.toLowerCase() === String(normalized.subject || "").toLowerCase()
-        ) ||
-        classSubjects[0] ||
-        "";
-
-      const matchedStatus =
-        STATUS_OPTIONS.find(
-          (st) => st.toLowerCase() === String(normalized.status || "").toLowerCase()
-        ) || "Draft";
-
-      setFormData({
-        title: normalized.title,
-        class_name: validClass,
-        subject: validSubject,
-        description: normalized.description,
-        topics: normalized.topics,
-        topicInput: "",
-        ai_prompt:
-          normalized.ai_prompt ||
-          buildAiExaminerPrompt({
-            title: normalized.title,
-            className: validClass,
-            subject: validSubject,
-            topics: normalized.topics,
-            difficulty: normalized.difficulty,
-            totalQuestions: normalized.total_questions,
-          }),
-        start_date: normalized.start_date,
-        end_date: normalized.end_date,
-        total_questions: normalized.total_questions,
-        duration_minutes: normalized.duration_minutes,
-        difficulty: DIFFICULTY_OPTIONS.includes(normalized.difficulty)
-          ? normalized.difficulty
-          : "Medium",
-        attempt_limit: normalized.attempt_limit,
-        status: matchedStatus,
-      });
-      setPromptManuallyEdited(Boolean(rawItem?.ai_prompt ?? rawItem?.aiPrompt));
-    } catch (err) {
-      showToast("error", extractApiError(err, "Failed to load viva for editing."));
-      setFormModalOpen(false);
+      const rawItem = res.data?.viva || res.data?.data || res.data;
+      if (rawItem && typeof rawItem === "object") {
+        populateFormFromViva(
+          rawItem,
+          Boolean(rawItem?.ai_prompt ?? rawItem?.aiPrompt)
+        );
+      } else {
+        populateFormFromViva(vivaItem, Boolean(vivaItem?.ai_prompt));
+      }
+    } catch {
+      populateFormFromViva(vivaItem, Boolean(vivaItem?.ai_prompt));
     } finally {
       setLoadingEditItem(false);
     }
@@ -1081,17 +1101,23 @@ function AdminViva() {
     const payload = {
       title: formData.title.trim(),
       className: formData.class_name,
+      class_name: formData.class_name,
       subject: formData.subject.trim(),
       description: formData.description.trim(),
       topics: mergedTopics,
       aiPrompt: finalAiPrompt,
       ai_prompt: finalAiPrompt,
       startDate: formData.start_date,
+      start_date: formData.start_date,
       endDate: formData.end_date,
+      end_date: formData.end_date,
       totalQuestions: Number(formData.total_questions),
+      total_questions: Number(formData.total_questions),
       durationMinutes: Number(formData.duration_minutes),
+      duration_minutes: Number(formData.duration_minutes),
       difficulty: formData.difficulty,
       attemptLimit: Number(formData.attempt_limit),
+      attempt_limit: Number(formData.attempt_limit),
       status: formData.status,
     };
 
@@ -1099,17 +1125,17 @@ function AdminViva() {
     try {
       if (editingVivaId) {
         await api.put(`/api/admin/viva/${editingVivaId}`, payload);
-        showToast("success", "Viva updated successfully.");
+        showToast("success", "Viva updated successfully!");
       } else {
         await api.post("/api/admin/viva/create", payload);
-        showToast("success", "New AI Viva created successfully.");
+        showToast("success", "Viva created successfully!");
       }
 
       setFormModalOpen(false);
       setEditingVivaId(null);
-      setFormData(createEmptyForm());
-      await fetchAllVivas({ silent: true });
+      fetchAllVivas({ silent: true });
     } catch (err) {
+      console.error("Viva Submit Error:", err?.response?.data || err);
       showToast(
         "error",
         extractApiError(
@@ -1123,38 +1149,29 @@ function AdminViva() {
   };
 
   const handleToggleStatus = async (vivaItem) => {
-    if (!vivaItem?.id) return;
+    if (!vivaItem?.id || togglingStatusId) return;
     const effective = getEffectiveVivaState(vivaItem);
-    const isCurrentlyActive = effective.effectiveStatus === "Active" || effective.effectiveStatus === "Upcoming";
-    const nextStatus = isCurrentlyActive ? "Inactive" : "Active";
+    const currentLower = String(vivaItem.status || "").toLowerCase();
 
-    // Block activating an expired viva until its end_date is updated
-    if (nextStatus === "Active" && effective.isExpired) {
+    if (currentLower !== "active" && effective.isExpired) {
       showToast(
         "error",
-        `Cannot activate "${vivaItem.title}" because its end date (${formatDisplayDate(
-          vivaItem.end_date
-        )}) has passed. Edit the viva to extend the end date first.`
+        "This viva's end date has already passed. Edit End Date first to activate it."
       );
       return;
     }
 
+    const nextStatus = currentLower === "active" ? "Inactive" : "Active";
     setTogglingStatusId(vivaItem.id);
+
     try {
       await api.patch(`/api/admin/viva/${vivaItem.id}/status`, {
         status: nextStatus,
       });
-
       setVivas((prev) =>
-        prev.map((row) =>
-          row.id === vivaItem.id ? { ...row, status: nextStatus } : row
-        )
+        prev.map((v) => (v.id === vivaItem.id ? { ...v, status: nextStatus } : v))
       );
-
-      showToast(
-        "success",
-        `"${vivaItem.title}" status updated to ${nextStatus}.`
-      );
+      showToast("success", `Viva status changed to ${nextStatus}.`);
     } catch (err) {
       showToast("error", extractApiError(err, "Failed to update viva status."));
     } finally {
@@ -1163,14 +1180,13 @@ function AdminViva() {
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget?.id) return;
-    const target = deleteTarget;
-    setDeletingId(target.id);
+    if (!deleteTarget?.id || deletingId) return;
+    setDeletingId(deleteTarget.id);
 
     try {
-      await api.delete(`/api/admin/viva/${target.id}`);
-      setVivas((prev) => prev.filter((row) => row.id !== target.id));
-      showToast("success", `"${target.title}" deleted successfully.`);
+      await api.delete(`/api/admin/viva/${deleteTarget.id}`);
+      setVivas((prev) => prev.filter((v) => v.id !== deleteTarget.id));
+      showToast("success", "Viva deleted successfully.");
       setDeleteTarget(null);
     } catch (err) {
       showToast("error", extractApiError(err, "Failed to delete viva."));
@@ -1179,74 +1195,26 @@ function AdminViva() {
     }
   };
 
-  const handleViewResults = async (vivaItem) => {
+  const handleOpenResults = async (vivaItem) => {
     if (!vivaItem?.id) return;
     setResultsViva(vivaItem);
-    setResultsList([]);
-    setSelectedAttempt(null);
     setResultsModalOpen(true);
     setLoadingResults(true);
+    setResultsList([]);
+    setSelectedAttempt(null);
 
     try {
       const res = await api.get(`/api/admin/viva/${vivaItem.id}/results`);
-      const rawResults = Array.isArray(res.data)
+      const list = Array.isArray(res.data)
         ? res.data
         : Array.isArray(res.data?.results)
         ? res.data.results
         : Array.isArray(res.data?.data)
         ? res.data.data
         : [];
-
-      const normalizedResults = rawResults.map((r, index) => {
-        const totalScore = Number(r.total_score ?? r.totalScore ?? r.score ?? 0);
-        const maxScore = Number(
-          r.max_score ??
-            r.maxScore ??
-            r.total_marks ??
-            vivaItem.total_questions * 10 ??
-            100
-        );
-        const rawPct = r.percentage ?? r.percent;
-        const percentage =
-          rawPct !== undefined && rawPct !== null && !Number.isNaN(Number(rawPct))
-            ? Number(Number(rawPct).toFixed(1))
-            : maxScore > 0
-            ? Number(((totalScore / maxScore) * 100).toFixed(1))
-            : 0;
-
-        return {
-          id: r.id ?? r.attempt_id ?? r.result_id ?? index,
-          studentName: r.student_name ?? r.studentName ?? r.name ?? "Student",
-          studentClass:
-            r.class_name ??
-            r.student_class ??
-            r.className ??
-            r.class ??
-            vivaItem.class_name,
-          rollNumber: r.roll_number ?? r.rollNumber ?? r.admission_no ?? "",
-          totalScore,
-          maxScore,
-          percentage,
-          attemptDate:
-            r.attempt_date ??
-            r.attemptDate ??
-            r.submitted_at ??
-            r.created_at ??
-            null,
-          attemptStatus:
-            r.status ?? r.attempt_status ?? r.attemptStatus ?? "Completed",
-          feedback: r.feedback ?? r.overall_feedback ?? r.remarks ?? "",
-          answers: Array.isArray(r.answers)
-            ? r.answers
-            : Array.isArray(r.responses)
-            ? r.responses
-            : [],
-        };
-      });
-
-      setResultsList(normalizedResults);
+      setResultsList(list);
     } catch (err) {
-      showToast("error", extractApiError(err, "Unable to fetch viva results."));
+      showToast("error", extractApiError(err, "Failed to load student viva results."));
     } finally {
       setLoadingResults(false);
     }
@@ -1256,313 +1224,121 @@ function AdminViva() {
     const { effectiveStatus } = getEffectiveVivaState(vivaItem);
     const lower = effectiveStatus.toLowerCase();
 
+    let bg = "#f1f5f9";
+    let color = "#334155";
+    let border = "#cbd5e1";
+
     if (lower === "active") {
-      return (
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "6px",
-            padding: "4px 11px",
-            borderRadius: "999px",
-            fontSize: "12px",
-            fontWeight: 700,
-            backgroundColor: "#dcfce7",
-            color: "#15803d",
-            border: "1px solid #86efac",
-          }}
-        >
-          <span
-            style={{
-              width: "7px",
-              height: "7px",
-              borderRadius: "999px",
-              backgroundColor: "#16a34a",
-            }}
-          />
-          Active
-        </span>
-      );
+      bg = "#dcfce7";
+      color = "#15803d";
+      border = "#86efac";
+    } else if (lower === "upcoming") {
+      bg = "#e0f2fe";
+      color = "#0369a1";
+      border = "#7dd3fc";
+    } else if (lower === "expired" || lower === "closed" || lower === "completed") {
+      bg = "#fee2e2";
+      color = "#b91c1c";
+      border = "#fca5a5";
+    } else if (lower === "inactive") {
+      bg = "#fef3c7";
+      color = "#b45309";
+      border = "#fcd34d";
+    } else if (lower === "draft") {
+      bg = "#ede9fe";
+      color = "#6d28d9";
+      border = "#c4b5fd";
     }
-    if (lower === "upcoming") {
-      return (
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "6px",
-            padding: "4px 11px",
-            borderRadius: "999px",
-            fontSize: "12px",
-            fontWeight: 700,
-            backgroundColor: "#dbeafe",
-            color: "#1d4ed8",
-            border: "1px solid #93c5fd",
-          }}
-        >
-          <span
-            style={{
-              width: "7px",
-              height: "7px",
-              borderRadius: "999px",
-              backgroundColor: "#2563eb",
-            }}
-          />
-          Upcoming
-        </span>
-      );
-    }
-    if (lower === "expired" || lower === "completed" || lower === "closed") {
-      return (
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "6px",
-            padding: "4px 11px",
-            borderRadius: "999px",
-            fontSize: "12px",
-            fontWeight: 700,
-            backgroundColor: "#fee2e2",
-            color: "#b91c1c",
-            border: "1px solid #fca5a5",
-          }}
-        >
-          <span
-            style={{
-              width: "7px",
-              height: "7px",
-              borderRadius: "999px",
-              backgroundColor: "#dc2626",
-            }}
-          />
-          {effectiveStatus}
-        </span>
-      );
-    }
-    if (lower === "inactive") {
-      return (
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "6px",
-            padding: "4px 11px",
-            borderRadius: "999px",
-            fontSize: "12px",
-            fontWeight: 700,
-            backgroundColor: "#fef3c7",
-            color: "#b45309",
-            border: "1px solid #fde68a",
-          }}
-        >
-          <span
-            style={{
-              width: "7px",
-              height: "7px",
-              borderRadius: "999px",
-              backgroundColor: "#d97706",
-            }}
-          />
-          Inactive
-        </span>
-      );
-    }
+
     return (
       <span
         style={{
           display: "inline-flex",
           alignItems: "center",
-          gap: "6px",
-          padding: "4px 11px",
+          padding: "4px 10px",
           borderRadius: "999px",
           fontSize: "12px",
           fontWeight: 700,
-          backgroundColor: "#e0f2fe",
-          color: "#0369a1",
-          border: "1px solid #7dd3fc",
+          backgroundColor: bg,
+          color,
+          border: `1px solid ${border}`,
         }}
       >
-        <span
-          style={{
-            width: "7px",
-            height: "7px",
-            borderRadius: "999px",
-            backgroundColor: "#0284c7",
-          }}
-        />
         {effectiveStatus}
       </span>
     );
   };
 
   const renderDifficultyBadge = (difficulty) => {
-    const d = String(difficulty || "Medium");
-    const lower = d.toLowerCase();
+    const d = String(difficulty || "Medium").toLowerCase();
+    let bg = "#eff6ff";
+    let color = "#1d4ed8";
+    if (d === "easy") {
+      bg = "#ecfdf5";
+      color = "#047857";
+    } else if (d === "hard") {
+      bg = "#fef2f2";
+      color = "#b91c1c";
+    }
 
-    if (lower === "hard") {
-      return (
-        <span
-          style={{
-            display: "inline-flex",
-            padding: "3px 9px",
-            borderRadius: "6px",
-            fontSize: "11.5px",
-            fontWeight: 700,
-            backgroundColor: "#ffe4e6",
-            color: "#be123c",
-            border: "1px solid #fda4af",
-          }}
-        >
-          {d}
-        </span>
-      );
-    }
-    if (lower === "easy") {
-      return (
-        <span
-          style={{
-            display: "inline-flex",
-            padding: "3px 9px",
-            borderRadius: "6px",
-            fontSize: "11.5px",
-            fontWeight: 700,
-            backgroundColor: "#ccfbf1",
-            color: "#0f766e",
-            border: "1px solid #5eead4",
-          }}
-        >
-          {d}
-        </span>
-      );
-    }
     return (
       <span
         style={{
-          display: "inline-flex",
+          display: "inline-block",
           padding: "3px 9px",
-          borderRadius: "6px",
-          fontSize: "11.5px",
+          borderRadius: "7px",
+          fontSize: "12px",
           fontWeight: 700,
-          backgroundColor: "#fef3c7",
-          color: "#b45309",
-          border: "1px solid #fcd34d",
+          backgroundColor: bg,
+          color,
         }}
       >
-        {d}
+        {difficulty || "Medium"}
       </span>
     );
   };
 
-  const hasActiveFilters =
-    searchQuery.trim() !== "" ||
-    classFilter !== "ALL" ||
-    statusFilter !== "ALL" ||
-    bucketFilter !== "ALL";
-
-  const statCards = [
-    {
-      key: "ALL",
-      label: "Total Vivas",
-      value: loading ? "—" : stats.total,
-      icon: BookOpen,
-    },
-    {
-      key: "active",
-      label: "Active Now",
-      value: loading ? "—" : stats.active,
-      icon: CheckCircle2,
-    },
-    {
-      key: "upcoming",
-      label: "Upcoming Vivas",
-      value: loading ? "—" : stats.upcoming,
-      icon: Calendar,
-    },
-    {
-      key: "closed",
-      label: "Expired / Closed",
-      value: loading ? "—" : stats.closed,
-      icon: Award,
-    },
-  ];
-
-  const todayStr = getLocalTodayStr();
-  const isFormEndDatePast = Boolean(formData.end_date && formData.end_date < todayStr);
-
   return (
     <div style={STYLES.page}>
-      {/* Toast Notification */}
       {toast && (
         <div
-          role="status"
-          aria-live="polite"
           style={{
             position: "fixed",
-            top: "18px",
-            right: "18px",
-            zIndex: 60,
+            top: "20px",
+            right: "20px",
+            zIndex: 100,
             display: "flex",
-            alignItems: "flex-start",
-            gap: "10px",
-            maxWidth: "440px",
-            backgroundColor: "#ffffff",
-            border:
-              toast.type === "error"
-                ? "1.5px solid #fda4af"
-                : "1.5px solid #6ee7b7",
-            borderLeft:
-              toast.type === "error"
-                ? "5px solid #e11d48"
-                : "5px solid #059669",
-            borderRadius: "12px",
-            padding: "13px 15px",
-            boxShadow: "0 12px 28px rgba(15, 23, 42, 0.16)",
+            alignItems: "center",
+            gap: "9px",
+            padding: "12px 16px",
+            borderRadius: "10px",
+            backgroundColor: toast.type === "error" ? "#fef2f2" : "#f0fdf4",
+            color: toast.type === "error" ? "#991b1b" : "#166534",
+            border: `1.5px solid ${toast.type === "error" ? "#fca5a5" : "#86efac"}`,
+            boxShadow: "0 10px 25px rgba(15, 23, 42, 0.14)",
             fontSize: "13.5px",
-            fontWeight: 600,
-            color: toast.type === "error" ? "#9f1239" : "#0f172a",
+            fontWeight: 700,
           }}
         >
           {toast.type === "error" ? (
-            <AlertCircle
-              size={18}
-              style={{ color: "#e11d48", flexShrink: 0, marginTop: "2px" }}
-            />
+            <AlertCircle size={18} />
           ) : (
-            <CheckCircle2
-              size={18}
-              style={{ color: "#059669", flexShrink: 0, marginTop: "2px" }}
-            />
+            <CheckCircle2 size={18} />
           )}
-          <span style={{ flex: 1, lineHeight: 1.45 }}>{toast.message}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label="Dismiss notification"
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "#64748b",
-              cursor: "pointer",
-              padding: "2px",
-            }}
-          >
-            <X size={16} />
-          </button>
+          <span>{toast.message}</span>
         </div>
       )}
 
-      {/* Top Gradient Hero Banner */}
       <div style={STYLES.hero}>
         <div style={STYLES.heroInner}>
           <div>
             <div style={STYLES.pillTag}>
-              <Sparkles size={13} />
-              AI Assessment Suite • Classes 5th–12th
+              <Sparkles size={14} />
+              <span>SmartZone AI Examiner Console</span>
             </div>
-            <h1 style={STYLES.heroTitle}>Manage Your AI Vivas</h1>
+            <h1 style={STYLES.heroTitle}>AI Viva Management</h1>
             <p style={STYLES.heroSubtitle}>
-              Schedule oral assessments, enforce single-question AI prompts, review results, and export records.
+              Create, schedule, edit, and monitor oral AI vivas across Classes 5th to 12th.
             </p>
           </div>
 
@@ -1570,19 +1346,16 @@ function AdminViva() {
             <button
               type="button"
               onClick={() => fetchAllVivas({ silent: true })}
-              disabled={refreshing || loading}
-              style={{
-                ...STYLES.btnSecondary,
-                opacity: refreshing || loading ? 0.65 : 1,
-              }}
+              style={STYLES.btnSecondary}
+              disabled={refreshing}
             >
               <RefreshCw
                 size={15}
-                style={
-                  refreshing ? { animation: "spin 1s linear infinite" } : undefined
-                }
+                style={{
+                  animation: refreshing ? "spin 1s linear infinite" : "none",
+                }}
               />
-              {refreshing ? "Refreshing..." : "Refresh"}
+              <span>{refreshing ? "Refreshing..." : "Refresh"}</span>
             </button>
 
             <button
@@ -1591,7 +1364,7 @@ function AdminViva() {
               style={STYLES.btnSecondary}
             >
               <Download size={15} />
-              Export CSV
+              <span>Export CSV</span>
             </button>
 
             <button
@@ -1600,42 +1373,67 @@ function AdminViva() {
               style={STYLES.btnPrimary}
             >
               <Plus size={16} />
-              Create New Viva
+              <span>Create AI Viva</span>
             </button>
           </div>
         </div>
       </div>
 
       <div style={STYLES.container}>
-        {/* Stat Cards Row */}
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
             gap: "14px",
           }}
         >
-          {statCards.map((card) => {
-            const IconComponent = card.icon;
-            const isSelected = bucketFilter === card.key;
+          {[
+            {
+              label: "Total Vivas",
+              value: stats.total,
+              bucket: "ALL",
+              accent: "#4f46e5",
+              bg: "#eef2ff",
+            },
+            {
+              label: "Active Now",
+              value: stats.active,
+              bucket: "active",
+              accent: "#15803d",
+              bg: "#dcfce7",
+            },
+            {
+              label: "Upcoming",
+              value: stats.upcoming,
+              bucket: "upcoming",
+              accent: "#0369a1",
+              bg: "#e0f2fe",
+            },
+            {
+              label: "Closed / Expired",
+              value: stats.closed,
+              bucket: "closed",
+              accent: "#b91c1c",
+              bg: "#fee2e2",
+            },
+          ].map((cardItem) => {
+            const isSelected = bucketFilter === cardItem.bucket;
             return (
-              <button
-                key={card.key}
-                type="button"
+              <div
+                key={cardItem.label}
                 onClick={() =>
-                  setBucketFilter((prev) => (prev === card.key ? "ALL" : card.key))
+                  setBucketFilter((prev) =>
+                    prev === cardItem.bucket ? "ALL" : cardItem.bucket
+                  )
                 }
                 style={{
                   ...STYLES.card,
-                  padding: "18px 20px",
-                  textAlign: "left",
+                  padding: "16px 18px",
                   cursor: "pointer",
-                  border: isSelected
-                    ? "2px solid #4f46e5"
-                    : "1.5px solid #dbeafe",
-                  background: isSelected
-                    ? "linear-gradient(135deg, #eef2ff 0%, #f0f9ff 100%)"
-                    : "#ffffff",
+                  borderColor: isSelected ? cardItem.accent : "#dbeafe",
+                  boxShadow: isSelected
+                    ? `0 0 0 2px ${cardItem.accent}33`
+                    : STYLES.card.boxShadow,
                 }}
               >
                 <div
@@ -1643,48 +1441,61 @@ function AdminViva() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    marginBottom: "8px",
                   }}
                 >
                   <span
                     style={{
-                      fontSize: "13px",
+                      fontSize: "12.5px",
                       fontWeight: 700,
                       color: "#475569",
                     }}
                   >
-                    {card.label}
+                    {cardItem.label}
                   </span>
-                  <IconComponent size={17} style={{ color: "#4f46e5" }} />
+                  <span
+                    style={{
+                      width: "28px",
+                      height: "28px",
+                      borderRadius: "8px",
+                      backgroundColor: cardItem.bg,
+                      color: cardItem.accent,
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontWeight: 800,
+                      fontSize: "13px",
+                    }}
+                  >
+                    {cardItem.value}
+                  </span>
                 </div>
                 <div
                   style={{
-                    fontSize: "26px",
+                    marginTop: "6px",
+                    fontSize: "24px",
                     fontWeight: 800,
                     color: "#0f172a",
                   }}
                 >
-                  {card.value}
+                  {cardItem.value}
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
 
-        {/* Search & Filters Card */}
-        <div style={{ ...STYLES.card, padding: "16px 18px" }}>
+        <div style={{ ...STYLES.card, padding: "14px 16px" }}>
           <div
             style={{
-              display: "grid",
-              gridTemplateColumns:
-                "repeat(auto-fit, minmax(185px, 1fr))",
-              gap: "12px",
+              display: "flex",
+              flexWrap: "wrap",
               alignItems: "center",
+              gap: "10px",
             }}
           >
-            <div style={{ position: "relative", gridColumn: "span 1" }}>
+            <div style={{ position: "relative", flex: "1 1 250px", minWidth: "220px" }}>
               <Search
-                size={16}
+                size={15}
                 style={{
                   position: "absolute",
                   left: "11px",
@@ -1697,18 +1508,17 @@ function AdminViva() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search title, subject, or topic..."
+                placeholder="Search by title, subject, or topic..."
                 style={{ ...STYLES.input, paddingLeft: "34px" }}
               />
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <Filter size={15} style={{ color: "#64748b", flexShrink: 0 }} />
+            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <Filter size={15} style={{ color: "#475569" }} />
               <select
                 value={classFilter}
                 onChange={(e) => setClassFilter(e.target.value)}
-                style={{ ...STYLES.select, width: "100%" }}
-                aria-label="Filter by class"
+                style={STYLES.select}
               >
                 <option value="ALL">All Classes</option>
                 {CLASS_OPTIONS.map((cls) => (
@@ -1723,30 +1533,20 @@ function AdminViva() {
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               style={STYLES.select}
-              aria-label="Filter by status"
             >
               <option value="ALL">All Statuses</option>
               <option value="Active">Active</option>
               <option value="Upcoming">Upcoming</option>
-              <option value="Expired">Expired</option>
               <option value="Draft">Draft</option>
               <option value="Inactive">Inactive</option>
               <option value="Closed">Closed</option>
+              <option value="Expired">Expired</option>
             </select>
 
-            <select
-              value={bucketFilter}
-              onChange={(e) => setBucketFilter(e.target.value)}
-              style={STYLES.select}
-              aria-label="Filter by schedule"
-            >
-              <option value="ALL">All Schedules</option>
-              <option value="active">Active Now</option>
-              <option value="upcoming">Upcoming</option>
-              <option value="closed">Expired / Closed</option>
-            </select>
-
-            {hasActiveFilters && (
+            {(searchQuery ||
+              classFilter !== "ALL" ||
+              statusFilter !== "ALL" ||
+              bucketFilter !== "ALL") && (
               <button
                 type="button"
                 onClick={() => {
@@ -1758,28 +1558,52 @@ function AdminViva() {
                 style={{
                   ...STYLES.btnSecondary,
                   height: "39px",
-                  justifyContent: "center",
+                  padding: "0 12px",
+                  color: "#b91c1c",
+                  borderColor: "#fecaca",
+                  backgroundColor: "#fff5f5",
                 }}
               >
-                Reset Filters
+                <X size={14} />
+                <span>Clear Filters</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Vivas Table Card */}
         <div style={{ ...STYLES.card, overflow: "hidden" }}>
           {loading ? (
-            <div style={{ padding: "44px", textAlign: "center", color: "#475569", fontSize: "14px" }}>
+            <div
+              style={{
+                padding: "48px 20px",
+                textAlign: "center",
+                color: "#475569",
+                fontWeight: 600,
+              }}
+            >
               Loading AI vivas...
             </div>
-          ) : errorMessage && vivas.length === 0 ? (
-            <div style={{ padding: "40px", textAlign: "center", color: "#b91c1c", fontSize: "14px" }}>
+          ) : errorMessage ? (
+            <div
+              style={{
+                padding: "36px 20px",
+                textAlign: "center",
+                color: "#b91c1c",
+                fontWeight: 700,
+              }}
+            >
               {errorMessage}
             </div>
           ) : filteredVivas.length === 0 ? (
-            <div style={{ padding: "44px", textAlign: "center", color: "#64748b", fontSize: "14px" }}>
-              No AI vivas match your current filters.
+            <div
+              style={{
+                padding: "48px 20px",
+                textAlign: "center",
+                color: "#64748b",
+                fontWeight: 600,
+              }}
+            >
+              No AI vivas found matching your current filter.
             </div>
           ) : (
             <div style={{ overflowX: "auto" }}>
@@ -1797,213 +1621,217 @@ function AdminViva() {
                       borderBottom: "1.5px solid #e2e8f0",
                       textAlign: "left",
                       color: "#334155",
-                      fontSize: "12.5px",
+                      fontSize: "12px",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.04em",
                     }}
                   >
-                    <th style={{ padding: "14px 16px" }}>Viva Details</th>
-                    <th style={{ padding: "14px 16px" }}>Class & Subject</th>
-                    <th style={{ padding: "14px 16px" }}>Topics</th>
-                    <th style={{ padding: "14px 16px" }}>Schedule</th>
-                    <th style={{ padding: "14px 16px" }}>Config</th>
-                    <th style={{ padding: "14px 16px" }}>Status</th>
-                    <th style={{ padding: "14px 16px", textAlign: "right" }}>
+                    <th style={{ padding: "12px 14px" }}>Viva Title & Topics</th>
+                    <th style={{ padding: "12px 12px" }}>Class / Subject</th>
+                    <th style={{ padding: "12px 12px" }}>Schedule</th>
+                    <th style={{ padding: "12px 12px" }}>Config</th>
+                    <th style={{ padding: "12px 12px" }}>Status</th>
+                    <th style={{ padding: "12px 14px", textAlign: "right" }}>
                       Actions
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredVivas.map((item) => {
-                    const effective = getEffectiveVivaState(item);
-                    const isCurrentlyRunning =
-                      effective.effectiveStatus === "Active" ||
-                      effective.effectiveStatus === "Upcoming";
+                  {filteredVivas.map((viva) => {
+                    const effective = getEffectiveVivaState(viva);
+                    const isActive = String(viva.status).toLowerCase() === "active";
 
                     return (
                       <tr
-                        key={item.id}
+                        key={viva.id}
                         style={{
                           borderBottom: "1px solid #f1f5f9",
-                          backgroundColor: effective.isExpired ? "#fafafa" : "#ffffff",
+                          verticalAlign: "top",
                         }}
                       >
-                        <td style={{ padding: "14px 16px", maxWidth: "260px" }}>
-                          <div style={{ fontWeight: 700, color: "#0f172a", lineHeight: 1.35 }}>
-                            {item.title}
+                        <td style={{ padding: "13px 14px", maxWidth: "310px" }}>
+                          <div style={{ fontWeight: 800, color: "#0f172a" }}>
+                            {viva.title}
                           </div>
-                          {item.description && (
+                          {viva.description && (
                             <div
                               style={{
                                 fontSize: "12px",
                                 color: "#64748b",
                                 marginTop: "3px",
-                                whiteSpace: "nowrap",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
                               }}
                             >
-                              {item.description}
+                              {viva.description}
+                            </div>
+                          )}
+                          {viva.topics.length > 0 && (
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: "5px",
+                                marginTop: "7px",
+                              }}
+                            >
+                              {viva.topics.map((topic, idx) => (
+                                <span
+                                  key={`${viva.id}-t-${idx}`}
+                                  style={{
+                                    backgroundColor: "#eef2ff",
+                                    color: "#4338ca",
+                                    border: "1px solid #c7d2fe",
+                                    borderRadius: "6px",
+                                    padding: "2px 7px",
+                                    fontSize: "11px",
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  {topic}
+                                </span>
+                              ))}
                             </div>
                           )}
                         </td>
 
-                        <td style={{ padding: "14px 16px", whiteSpace: "nowrap" }}>
+                        <td style={{ padding: "13px 12px", whiteSpace: "nowrap" }}>
                           <div style={{ fontWeight: 700, color: "#1e293b" }}>
-                            Class {item.class_name}
+                            Class {viva.class_name}
                           </div>
-                          <div
-                            style={{
-                              fontSize: "12.5px",
-                              color: "#4f46e5",
-                              fontWeight: 600,
-                              marginTop: "2px",
-                            }}
-                          >
-                            {item.subject}
+                          <div style={{ fontSize: "12.5px", color: "#475569" }}>
+                            {viva.subject}
                           </div>
                         </td>
 
-                        <td style={{ padding: "14px 16px", maxWidth: "230px" }}>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
-                            {item.topics.slice(0, 3).map((t) => (
-                              <span
-                                key={t}
-                                style={{
-                                  fontSize: "11.5px",
-                                  fontWeight: 600,
-                                  padding: "3px 8px",
-                                  borderRadius: "999px",
-                                  backgroundColor: "#eef2ff",
-                                  color: "#3730a3",
-                                }}
-                              >
-                                {t}
-                              </span>
-                            ))}
-                            {item.topics.length > 3 && (
-                              <span style={{ fontSize: "11.5px", color: "#64748b", alignSelf: "center" }}>
-                                +{item.topics.length - 3} more
-                              </span>
-                            )}
+                        <td style={{ padding: "13px 12px", whiteSpace: "nowrap" }}>
+                          <div style={{ fontSize: "12.5px", fontWeight: 600 }}>
+                            {formatDisplayDate(viva.start_date)} →{" "}
+                            {formatDisplayDate(viva.end_date)}
                           </div>
+                        </td>
+
+                        <td style={{ padding: "13px 12px", whiteSpace: "nowrap" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <span style={{ fontSize: "12px", fontWeight: 700 }}>
+                              {viva.total_questions} Qs · {viva.duration_minutes}m
+                            </span>
+                            {renderDifficultyBadge(viva.difficulty)}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "11.5px",
+                              color: "#64748b",
+                              marginTop: "3px",
+                            }}
+                          >
+                            Max Attempts: {viva.attempt_limit}
+                          </div>
+                        </td>
+
+                        <td style={{ padding: "13px 12px", whiteSpace: "nowrap" }}>
+                          {renderStatusBadge(viva)}
                         </td>
 
                         <td
                           style={{
-                            padding: "14px 16px",
+                            padding: "13px 14px",
+                            textAlign: "right",
                             whiteSpace: "nowrap",
-                            fontSize: "12.5px",
-                            lineHeight: 1.5,
                           }}
                         >
-                          <div>
-                            <strong>Start:</strong> {formatDisplayDate(item.start_date)}
-                          </div>
                           <div
                             style={{
-                              color: effective.isExpired ? "#dc2626" : "#475569",
-                              fontWeight: effective.isExpired ? 700 : 500,
-                            }}
-                          >
-                            <strong>End:</strong> {formatDisplayDate(item.end_date)}
-                            {effective.isExpired ? " (Passed)" : ""}
-                          </div>
-                        </td>
-
-                        <td style={{ padding: "14px 16px", whiteSpace: "nowrap", fontSize: "12.5px" }}>
-                          <div
-                            style={{
-                              display: "flex",
+                              display: "inline-flex",
                               alignItems: "center",
                               gap: "6px",
-                              marginBottom: "5px",
-                              color: "#334155",
                             }}
                           >
-                            <HelpCircle size={13} style={{ color: "#64748b" }} />
-                            <span>{item.total_questions} Qs</span>
-                            <Clock size={13} style={{ color: "#64748b", marginLeft: "4px" }} />
-                            <span>{item.duration_minutes}m</span>
-                          </div>
-                          {renderDifficultyBadge(item.difficulty)}
-                        </td>
-
-                        <td style={{ padding: "14px 16px", whiteSpace: "nowrap" }}>
-                          {renderStatusBadge(item)}
-                        </td>
-
-                        <td style={{ padding: "14px 16px", whiteSpace: "nowrap", textAlign: "right" }}>
-                          <div style={{ display: "inline-flex", gap: "6px" }}>
                             <button
                               type="button"
-                              onClick={() => handleViewDetails(item.id)}
                               title="View Details"
-                              style={{ ...STYLES.btnSecondary, height: "34px", padding: "0 9px" }}
+                              onClick={() => handleViewDetails(viva.id)}
+                              style={{
+                                ...STYLES.btnSecondary,
+                                height: "33px",
+                                padding: "0 9px",
+                              }}
                             >
-                              <Eye size={15} />
+                              <Eye size={14} />
                             </button>
+
                             <button
                               type="button"
-                              onClick={() => handleViewResults(item)}
-                              title="View Results"
-                              style={{ ...STYLES.btnSecondary, height: "34px", padding: "0 9px" }}
-                            >
-                              <Award size={15} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(item)}
                               title="Edit Viva"
-                              style={{ ...STYLES.btnSecondary, height: "34px", padding: "0 9px" }}
+                              onClick={() => openEditModal(viva)}
+                              style={{
+                                ...STYLES.btnSecondary,
+                                height: "33px",
+                                padding: "0 9px",
+                                color: "#4338ca",
+                                borderColor: "#c7d2fe",
+                                backgroundColor: "#eef2ff",
+                              }}
                             >
-                              <Pencil size={15} />
+                              <Pencil size={14} />
                             </button>
+
                             <button
                               type="button"
-                              onClick={() => handleToggleStatus(item)}
-                              disabled={
-                                togglingStatusId === item.id ||
-                                (!isCurrentlyRunning && effective.isExpired)
-                              }
+                              title="Student Results"
+                              onClick={() => handleOpenResults(viva)}
+                              style={{
+                                ...STYLES.btnSecondary,
+                                height: "33px",
+                                padding: "0 9px",
+                                color: "#0369a1",
+                                borderColor: "#bae6fd",
+                                backgroundColor: "#f0f9ff",
+                              }}
+                            >
+                              <Award size={14} />
+                            </button>
+
+                            <button
+                              type="button"
                               title={
-                                !isCurrentlyRunning && effective.isExpired
-                                  ? "End date has passed — edit end date to activate"
-                                  : isCurrentlyRunning
-                                  ? "Mark Inactive"
-                                  : "Mark Active"
+                                isActive
+                                  ? "Set Inactive"
+                                  : effective.isExpired
+                                  ? "End date expired"
+                                  : "Set Active"
                               }
+                              disabled={
+                                togglingStatusId === viva.id ||
+                                (!isActive && effective.isExpired)
+                              }
+                              onClick={() => handleToggleStatus(viva)}
                               style={{
                                 ...STYLES.btnSecondary,
-                                height: "34px",
+                                height: "33px",
                                 padding: "0 9px",
-                                color:
-                                  !isCurrentlyRunning && effective.isExpired
-                                    ? "#94a3b8"
-                                    : isCurrentlyRunning
-                                    ? "#b45309"
-                                    : "#15803d",
+                                color: isActive ? "#b45309" : "#15803d",
+                                borderColor: isActive ? "#fde68a" : "#bbf7d0",
+                                backgroundColor: isActive ? "#fffbeb" : "#f0fdf4",
                                 opacity:
-                                  !isCurrentlyRunning && effective.isExpired ? 0.55 : 1,
-                                cursor:
-                                  !isCurrentlyRunning && effective.isExpired
-                                    ? "not-allowed"
-                                    : "pointer",
+                                  !isActive && effective.isExpired ? 0.45 : 1,
                               }}
                             >
-                              <Power size={15} />
+                              <Power size={14} />
                             </button>
+
                             <button
                               type="button"
-                              onClick={() => setDeleteTarget(item)}
                               title="Delete Viva"
+                              onClick={() => setDeleteTarget(viva)}
                               style={{
                                 ...STYLES.btnSecondary,
-                                height: "34px",
+                                height: "33px",
                                 padding: "0 9px",
-                                color: "#be123c",
-                                borderColor: "#fecdd3",
+                                color: "#b91c1c",
+                                borderColor: "#fecaca",
+                                backgroundColor: "#fef2f2",
                               }}
                             >
-                              <Trash2 size={15} />
+                              <Trash2 size={14} />
                             </button>
                           </div>
                         </td>
@@ -2017,93 +1845,110 @@ function AdminViva() {
         </div>
       </div>
 
-      {/* Create / Edit Viva Modal */}
+      {/* CREATE / EDIT VIVA MODAL */}
       {formModalOpen && (
-        <div style={STYLES.modalBackdrop} role="dialog" aria-modal="true">
+        <div style={STYLES.modalBackdrop}>
           <div
             style={{
               ...STYLES.card,
               width: "100%",
-              maxWidth: "800px",
+              maxWidth: "820px",
               maxHeight: "90vh",
-              overflowY: "auto",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
             }}
           >
             <div style={STYLES.modalHeader}>
               <div>
-                <h2 style={{ margin: 0, fontSize: "19px", fontWeight: 800 }}>
-                  {editingVivaId ? "Edit AI Viva" : "Create New AI Viva"}
+                <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 800 }}>
+                  {editingVivaId ? `Edit AI Viva (#${editingVivaId})` : "Create New AI Viva"}
                 </h2>
-                <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "#475569" }}>
-                  Class-aware subjects, schedule validation & single-question AI prompt builder
+                <p style={{ margin: "2px 0 0", fontSize: "12.5px", color: "#475569" }}>
+                  Configure syllabus topics, schedule, attempt limits, and AI examiner instructions.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={closeFormModal}
-                aria-label="Close modal"
                 style={{
-                  background: "#ffffff",
-                  border: "1px solid #cbd5e1",
-                  borderRadius: "8px",
-                  padding: "7px",
+                  border: "none",
+                  background: "transparent",
                   cursor: "pointer",
+                  color: "#334155",
                 }}
               >
-                <X size={16} />
+                <X size={20} />
               </button>
             </div>
 
             {loadingEditItem ? (
-              <div style={{ padding: "40px", textAlign: "center", fontSize: "14px" }}>
+              <div
+                style={{
+                  padding: "48px 24px",
+                  textAlign: "center",
+                  fontWeight: 700,
+                  color: "#475569",
+                }}
+              >
                 Loading viva details...
               </div>
             ) : (
-              <form onSubmit={handleFormSubmit} style={{ padding: "22px" }}>
+              <form
+                onSubmit={handleFormSubmit}
+                style={{
+                  padding: "20px 22px",
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "15px",
+                }}
+              >
+                <div>
+                  <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
+                    Viva Title *
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.title}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        title: val,
+                        ai_prompt:
+                          !promptManuallyEdited && prev.topics.length > 0
+                            ? buildAiExaminerPrompt({
+                                title: val,
+                                className: prev.class_name,
+                                subject: prev.subject,
+                                topics: prev.topics,
+                                difficulty: prev.difficulty,
+                                totalQuestions: prev.total_questions,
+                              })
+                            : prev.ai_prompt,
+                      }));
+                      setFormErrors((prev) => ({ ...prev, title: "" }));
+                    }}
+                    placeholder="e.g., Metals & Non-Metals Concept Viva"
+                    style={STYLES.input}
+                  />
+                  {formErrors.title && (
+                    <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
+                      {formErrors.title}
+                    </div>
+                  )}
+                </div>
+
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                    gap: "14px",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+                    gap: "12px",
                   }}
                 >
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
-                      Viva Title *
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.title}
-                      onChange={(e) => {
-                        const nextTitle = e.target.value;
-                        setFormData((prev) => ({
-                          ...prev,
-                          title: nextTitle,
-                          ai_prompt:
-                            !promptManuallyEdited && prev.topics.length > 0
-                              ? buildAiExaminerPrompt({
-                                  title: nextTitle,
-                                  className: prev.class_name,
-                                  subject: prev.subject,
-                                  topics: prev.topics,
-                                  difficulty: prev.difficulty,
-                                  totalQuestions: prev.total_questions,
-                                })
-                              : prev.ai_prompt,
-                        }));
-                      }}
-                      placeholder="e.g., Metals & Non-Metals Oral Viva"
-                      style={STYLES.input}
-                    />
-                    {formErrors.title && (
-                      <div style={{ color: "#e11d48", fontSize: "12px", marginTop: "4px" }}>
-                        {formErrors.title}
-                      </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
                       Class *
                     </label>
                     <select
@@ -2113,35 +1958,36 @@ function AdminViva() {
                     >
                       {CLASS_OPTIONS.map((cls) => (
                         <option key={cls} value={cls}>
-                          {cls}
+                          Class {cls}
                         </option>
                       ))}
                     </select>
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
-                      Subject ({formData.class_name}) *
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
+                      Subject *
                     </label>
                     <select
                       value={formData.subject}
                       onChange={(e) => {
-                        const nextSubject = e.target.value;
+                        const subj = e.target.value;
                         setFormData((prev) => ({
                           ...prev,
-                          subject: nextSubject,
+                          subject: subj,
                           ai_prompt:
                             !promptManuallyEdited && prev.topics.length > 0
                               ? buildAiExaminerPrompt({
                                   title: prev.title,
                                   className: prev.class_name,
-                                  subject: nextSubject,
+                                  subject: subj,
                                   topics: prev.topics,
                                   difficulty: prev.difficulty,
                                   totalQuestions: prev.total_questions,
                                 })
                               : prev.ai_prompt,
                         }));
+                        setFormErrors((prev) => ({ ...prev, subject: "" }));
                       }}
                       style={{ ...STYLES.select, width: "100%" }}
                     >
@@ -2152,314 +1998,195 @@ function AdminViva() {
                       ))}
                     </select>
                     {formErrors.subject && (
-                      <div style={{ color: "#e11d48", fontSize: "12px", marginTop: "4px" }}>
+                      <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
                         {formErrors.subject}
                       </div>
                     )}
                   </div>
+
+                  <div>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
+                      Status *
+                    </label>
+                    <select
+                      value={formData.status}
+                      onChange={(e) => {
+                        setFormData((prev) => ({ ...prev, status: e.target.value }));
+                        setFormErrors((prev) => ({ ...prev, end_date: "" }));
+                      }}
+                      style={{ ...STYLES.select, width: "100%" }}
+                    >
+                      {STATUS_OPTIONS.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div style={{ marginTop: "14px" }}>
-                  <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
                     Description *
                   </label>
                   <textarea
                     rows={2}
                     value={formData.description}
-                    onChange={(e) =>
-                      setFormData((prev) => ({ ...prev, description: e.target.value }))
-                    }
-                    placeholder="Brief overview of what students should prepare for..."
+                    onChange={(e) => {
+                      setFormData((prev) => ({ ...prev, description: e.target.value }));
+                      setFormErrors((prev) => ({ ...prev, description: "" }));
+                    }}
+                    placeholder="Brief instructions or scope for students..."
                     style={{
                       ...STYLES.input,
                       height: "auto",
                       padding: "9px 12px",
-                      lineHeight: 1.5,
                       resize: "vertical",
                     }}
                   />
                   {formErrors.description && (
-                    <div style={{ color: "#e11d48", fontSize: "12px", marginTop: "4px" }}>
+                    <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
                       {formErrors.description}
                     </div>
                   )}
                 </div>
 
-                {/* Topics + Smart AI Prompt Builder */}
-                <div
-                  style={{
-                    marginTop: "16px",
-                    padding: "16px",
-                    borderRadius: "12px",
-                    border: "1.5px solid #c7d2fe",
-                    backgroundColor: "#f8faff",
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      flexWrap: "wrap",
-                      gap: "8px",
-                      marginBottom: "8px",
-                    }}
-                  >
-                    <label
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "6px",
-                        fontSize: "13px",
-                        fontWeight: 800,
-                        color: "#312e81",
-                      }}
-                    >
-                      <Layers size={15} />
-                      Viva Topics & AI Examiner Prompt Helper *
-                    </label>
-                    <span style={{ fontSize: "11.5px", color: "#4f46e5", fontWeight: 600 }}>
-                      One question per turn • Separate distinct facts • Related follow-ups
-                    </span>
-                  </div>
-
+                <div>
+                  <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
+                    Topics * (Press Enter or comma to add)
+                  </label>
                   <div style={{ display: "flex", gap: "8px" }}>
                     <input
                       type="text"
                       value={formData.topicInput}
-                      onChange={(e) =>
-                        setFormData((prev) => ({ ...prev, topicInput: e.target.value }))
-                      }
+                      onChange={(e) => setFormData((prev) => ({ ...prev, topicInput: e.target.value }))}
                       onKeyDown={handleTopicKeyDown}
-                      placeholder="Add topic (e.g., Mercury liquid metal, Sodium cut by knife) and press Enter"
+                      placeholder="e.g., Physical properties, Mercury, Sodium"
                       style={STYLES.input}
                     />
                     <button
                       type="button"
                       onClick={handleAddTopic}
-                      style={{ ...STYLES.btnSecondary, height: "39px", whiteSpace: "nowrap" }}
+                      style={{ ...STYLES.btnSecondary, flexShrink: 0 }}
                     >
-                      <Plus size={15} />
-                      Add Topic
+                      Add
                     </button>
                   </div>
 
-                  {formErrors.topics && (
-                    <div style={{ color: "#e11d48", fontSize: "12px", marginTop: "4px" }}>
-                      {formErrors.topics}
-                    </div>
-                  )}
-
                   {formData.topics.length > 0 && (
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: "7px",
-                        marginTop: "10px",
-                      }}
-                    >
-                      {formData.topics.map((topic) => (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
+                      {formData.topics.map((topic, idx) => (
                         <span
-                          key={topic}
+                          key={`form-topic-${idx}-${topic}`}
                           style={{
                             display: "inline-flex",
                             alignItems: "center",
-                            gap: "6px",
-                            padding: "4px 11px",
+                            gap: "5px",
+                            backgroundColor: "#eef2ff",
+                            color: "#3730a3",
+                            border: "1px solid #c7d2fe",
                             borderRadius: "999px",
-                            backgroundColor: "#e0e7ff",
-                            color: "#1e1b4b",
-                            fontSize: "12.5px",
+                            padding: "4px 10px",
+                            fontSize: "12px",
                             fontWeight: 700,
                           }}
                         >
-                          {topic}
+                          <span>{topic}</span>
                           <button
                             type="button"
                             onClick={() => handleRemoveTopic(topic)}
-                            aria-label={`Remove ${topic}`}
                             style={{
-                              background: "transparent",
                               border: "none",
+                              background: "transparent",
                               cursor: "pointer",
                               color: "#4338ca",
                               padding: 0,
                               display: "inline-flex",
                             }}
                           >
-                            <X size={14} />
+                            <X size={13} />
                           </button>
                         </span>
                       ))}
                     </div>
                   )}
 
-                  <div style={{ marginTop: "14px" }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        flexWrap: "wrap",
-                        gap: "8px",
-                        marginBottom: "6px",
-                      }}
-                    >
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "6px",
-                          fontSize: "12.5px",
-                          fontWeight: 700,
-                          color: "#1e293b",
-                        }}
-                      >
-                        <Wand2 size={14} style={{ color: "#4f46e5" }} />
-                        Generated AI System Prompt (Editable)
-                      </span>
-
-                      <div style={{ display: "flex", gap: "6px" }}>
-                        <button
-                          type="button"
-                          onClick={handleCopyPrompt}
-                          style={{
-                            ...STYLES.btnSecondary,
-                            height: "30px",
-                            padding: "0 10px",
-                            fontSize: "12px",
-                          }}
-                        >
-                          {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedPrompt ? "Copied" : "Copy Prompt"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleRegeneratePrompt}
-                          style={{
-                            ...STYLES.btnSecondary,
-                            height: "30px",
-                            padding: "0 10px",
-                            fontSize: "12px",
-                            color: "#4f46e5",
-                          }}
-                        >
-                          <Sparkles size={13} />
-                          Regenerate Prompt
-                        </button>
-                      </div>
+                  {formErrors.topics && (
+                    <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
+                      {formErrors.topics}
                     </div>
-
-                    <textarea
-                      rows={7}
-                      value={formData.ai_prompt}
-                      onChange={(e) => {
-                        setPromptManuallyEdited(true);
-                        setFormData((prev) => ({ ...prev, ai_prompt: e.target.value }));
-                      }}
-                      placeholder="Add topics above to automatically generate a clean single-question AI examiner prompt..."
-                      style={{
-                        ...STYLES.input,
-                        height: "auto",
-                        padding: "10px 12px",
-                        fontSize: "12.5px",
-                        lineHeight: 1.55,
-                        backgroundColor: "#ffffff",
-                        resize: "vertical",
-                      }}
-                    />
-                  </div>
+                  )}
                 </div>
 
-                {/* Dates & Exam Settings */}
                 <div
                   style={{
                     display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
                     gap: "12px",
-                    marginTop: "16px",
                   }}
                 >
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
                       Start Date *
                     </label>
                     <input
                       type="date"
                       value={formData.start_date}
-                      onChange={(e) =>
-                        setFormData((prev) => ({ ...prev, start_date: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        setFormData((prev) => ({ ...prev, start_date: e.target.value }));
+                        setFormErrors((prev) => ({ ...prev, start_date: "", end_date: "" }));
+                      }}
                       style={STYLES.input}
                     />
                     {formErrors.start_date && (
-                      <div style={{ color: "#e11d48", fontSize: "12px", marginTop: "4px" }}>
+                      <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
                         {formErrors.start_date}
                       </div>
                     )}
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
                       End Date *
                     </label>
                     <input
                       type="date"
                       value={formData.end_date}
                       onChange={(e) => {
-                        const nextEnd = e.target.value;
-                        setFormData((prev) => ({
-                          ...prev,
-                          end_date: nextEnd,
-                          status:
-                            nextEnd && nextEnd < todayStr && prev.status === "Active"
-                              ? "Closed"
-                              : prev.status,
-                        }));
+                        setFormData((prev) => ({ ...prev, end_date: e.target.value }));
                         setFormErrors((prev) => ({ ...prev, end_date: "" }));
                       }}
                       style={STYLES.input}
                     />
                     {formErrors.end_date && (
-                      <div style={{ color: "#e11d48", fontSize: "12px", marginTop: "4px" }}>
+                      <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
                         {formErrors.end_date}
                       </div>
                     )}
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
                       Total Questions *
                     </label>
                     <input
                       type="number"
                       min={1}
                       value={formData.total_questions}
-                      onChange={(e) => {
-                        const nextQ = Number(e.target.value);
-                        setFormData((prev) => ({
-                          ...prev,
-                          total_questions: nextQ,
-                          ai_prompt:
-                            !promptManuallyEdited && prev.topics.length > 0
-                              ? buildAiExaminerPrompt({
-                                  title: prev.title,
-                                  className: prev.class_name,
-                                  subject: prev.subject,
-                                  topics: prev.topics,
-                                  difficulty: prev.difficulty,
-                                  totalQuestions: nextQ,
-                                })
-                              : prev.ai_prompt,
-                        }));
-                      }}
+                      onChange={(e) =>
+                        setFormData((prev) => ({ ...prev, total_questions: e.target.value }))
+                      }
                       style={STYLES.input}
                     />
+                    {formErrors.total_questions && (
+                      <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
+                        {formErrors.total_questions}
+                      </div>
+                    )}
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
                       Duration (Mins) *
                     </label>
                     <input
@@ -2467,51 +2194,38 @@ function AdminViva() {
                       min={1}
                       value={formData.duration_minutes}
                       onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          duration_minutes: Number(e.target.value),
-                        }))
+                        setFormData((prev) => ({ ...prev, duration_minutes: e.target.value }))
                       }
                       style={STYLES.input}
                     />
+                    {formErrors.duration_minutes && (
+                      <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
+                        {formErrors.duration_minutes}
+                      </div>
+                    )}
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
                       Difficulty *
                     </label>
                     <select
                       value={formData.difficulty}
-                      onChange={(e) => {
-                        const nextDiff = e.target.value;
-                        setFormData((prev) => ({
-                          ...prev,
-                          difficulty: nextDiff,
-                          ai_prompt:
-                            !promptManuallyEdited && prev.topics.length > 0
-                              ? buildAiExaminerPrompt({
-                                  title: prev.title,
-                                  className: prev.class_name,
-                                  subject: prev.subject,
-                                  topics: prev.topics,
-                                  difficulty: nextDiff,
-                                  totalQuestions: prev.total_questions,
-                                })
-                              : prev.ai_prompt,
-                        }));
-                      }}
+                      onChange={(e) =>
+                        setFormData((prev) => ({ ...prev, difficulty: e.target.value }))
+                      }
                       style={{ ...STYLES.select, width: "100%" }}
                     >
-                      {DIFFICULTY_OPTIONS.map((d) => (
-                        <option key={d} value={d}>
-                          {d}
+                      {DIFFICULTY_OPTIONS.map((diff) => (
+                        <option key={diff} value={diff}>
+                          {diff}
                         </option>
                       ))}
                     </select>
                   </div>
 
                   <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
+                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "5px" }}>
                       Attempt Limit *
                     </label>
                     <input
@@ -2519,87 +2233,97 @@ function AdminViva() {
                       min={1}
                       value={formData.attempt_limit}
                       onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          attempt_limit: Number(e.target.value),
-                        }))
+                        setFormData((prev) => ({ ...prev, attempt_limit: e.target.value }))
                       }
                       style={STYLES.input}
                     />
-                  </div>
-
-                  <div>
-                    <label style={{ display: "block", fontSize: "12.5px", fontWeight: 700, marginBottom: "6px" }}>
-                      Status *
-                    </label>
-                    <select
-                      value={formData.status}
-                      onChange={(e) =>
-                        setFormData((prev) => ({ ...prev, status: e.target.value }))
-                      }
-                      style={{ ...STYLES.select, width: "100%" }}
-                    >
-                      {STATUS_OPTIONS.map((st) => (
-                        <option
-                          key={st}
-                          value={st}
-                          disabled={st === "Active" && isFormEndDatePast}
-                        >
-                          {st}
-                          {st === "Active" && isFormEndDatePast
-                            ? " (Extend End Date first)"
-                            : ""}
-                        </option>
-                      ))}
-                    </select>
+                    {formErrors.attempt_limit && (
+                      <div style={{ color: "#b91c1c", fontSize: "12px", marginTop: "4px", fontWeight: 600 }}>
+                        {formErrors.attempt_limit}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {isFormEndDatePast && (
+                <div>
                   <div
                     style={{
-                      marginTop: "12px",
-                      padding: "10px 12px",
-                      borderRadius: "9px",
-                      backgroundColor: "#fef2f2",
-                      border: "1px solid #fecaca",
-                      color: "#b91c1c",
-                      fontSize: "12.5px",
-                      fontWeight: 600,
+                      display: "flex",
+                      flexWrap: "wrap",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                      marginBottom: "6px",
                     }}
                   >
-                    End date ({formatDisplayDate(formData.end_date)}) is in the past, so this viva cannot be set to Active until you choose today or a future End Date.
+                    <label style={{ fontSize: "12.5px", fontWeight: 700 }}>
+                      AI Examiner Prompt
+                    </label>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                      <button
+                        type="button"
+                        onClick={handleRegeneratePrompt}
+                        style={{ ...STYLES.btnSecondary, height: "32px", padding: "0 10px", fontSize: "12px" }}
+                      >
+                        <Wand2 size={13} />
+                        <span>Auto-Generate Prompt</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyPrompt}
+                        style={{ ...STYLES.btnSecondary, height: "32px", padding: "0 10px", fontSize: "12px" }}
+                      >
+                        {copiedPrompt ? <Check size={13} /> : <Copy size={13} />}
+                        <span>{copiedPrompt ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
                   </div>
-                )}
+
+                  <textarea
+                    rows={5}
+                    value={formData.ai_prompt}
+                    onChange={(e) => {
+                      setPromptManuallyEdited(true);
+                      setFormData((prev) => ({ ...prev, ai_prompt: e.target.value }));
+                    }}
+                    placeholder="Add topics above or click Auto-Generate Prompt..."
+                    style={{
+                      ...STYLES.input,
+                      height: "auto",
+                      padding: "10px 12px",
+                      fontSize: "12.5px",
+                      lineHeight: 1.45,
+                      resize: "vertical",
+                    }}
+                  />
+                </div>
 
                 <div
                   style={{
                     display: "flex",
                     justifyContent: "flex-end",
                     gap: "10px",
-                    marginTop: "22px",
-                    paddingTop: "16px",
+                    paddingTop: "8px",
                     borderTop: "1px solid #e2e8f0",
                   }}
                 >
                   <button
                     type="button"
                     onClick={closeFormModal}
-                    disabled={submittingForm}
                     style={STYLES.btnSecondary}
+                    disabled={submittingForm}
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
+                    style={STYLES.btnPrimary}
                     disabled={submittingForm}
-                    style={{
-                      ...STYLES.btnPrimary,
-                      opacity: submittingForm ? 0.65 : 1,
-                    }}
                   >
                     {submittingForm
-                      ? "Saving..."
+                      ? editingVivaId
+                        ? "Updating..."
+                        : "Creating..."
                       : editingVivaId
                       ? "Update Viva"
                       : "Create Viva"}
@@ -2611,155 +2335,147 @@ function AdminViva() {
         </div>
       )}
 
-      {/* Detail Modal */}
+      {/* DETAIL MODAL */}
       {detailModalOpen && (
-        <div style={STYLES.modalBackdrop} role="dialog" aria-modal="true">
+        <div style={STYLES.modalBackdrop}>
           <div
             style={{
               ...STYLES.card,
               width: "100%",
-              maxWidth: "700px",
+              maxWidth: "680px",
               maxHeight: "88vh",
               overflowY: "auto",
             }}
           >
             <div style={STYLES.modalHeader}>
-              <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 800 }}>
+              <h2 style={{ margin: 0, fontSize: "17px", fontWeight: 800 }}>
                 Viva Details
               </h2>
               <button
                 type="button"
                 onClick={() => setDetailModalOpen(false)}
-                aria-label="Close details modal"
-                style={{
-                  background: "#ffffff",
-                  border: "1px solid #cbd5e1",
-                  borderRadius: "8px",
-                  padding: "7px",
-                  cursor: "pointer",
-                }}
+                style={{ border: "none", background: "transparent", cursor: "pointer" }}
               >
-                <X size={16} />
+                <X size={20} />
               </button>
             </div>
-
-            {loadingDetail ? (
-              <div style={{ padding: "36px", textAlign: "center", fontSize: "14px" }}>
-                Loading...
-              </div>
-            ) : selectedVivaDetail ? (
-              <div style={{ padding: "22px", fontSize: "13.5px", lineHeight: 1.55 }}>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: "8px",
-                    marginBottom: "8px",
-                  }}
-                >
-                  <div style={{ fontSize: "18px", fontWeight: 800 }}>
-                    {selectedVivaDetail.title}
-                  </div>
-                  {renderStatusBadge(selectedVivaDetail)}
+            <div style={{ padding: "20px 22px" }}>
+              {loadingDetail ? (
+                <div style={{ textAlign: "center", padding: "24px", fontWeight: 600 }}>
+                  Loading details...
                 </div>
-
-                <p style={{ color: "#475569", margin: "0 0 16px" }}>
-                  {selectedVivaDetail.description || "No description provided."}
-                </p>
-
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-                    gap: "10px",
-                    marginBottom: "16px",
-                    padding: "14px",
-                    backgroundColor: "#f8fafc",
-                    borderRadius: "10px",
-                    border: "1px solid #e2e8f0",
-                  }}
-                >
+              ) : selectedVivaDetail ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "13.5px" }}>
                   <div>
-                    <strong>Class:</strong> {selectedVivaDetail.class_name}
+                    <strong>Title:</strong> {selectedVivaDetail.title}
                   </div>
                   <div>
-                    <strong>Subject:</strong> {selectedVivaDetail.subject}
+                    <strong>Class & Subject:</strong> Class {selectedVivaDetail.class_name} — {selectedVivaDetail.subject}
                   </div>
                   <div>
-                    <strong>Schedule:</strong>{" "}
-                    {formatDisplayDate(selectedVivaDetail.start_date)} to{" "}
-                    {formatDisplayDate(selectedVivaDetail.end_date)}
+                    <strong>Schedule:</strong> {formatDisplayDate(selectedVivaDetail.start_date)} to {formatDisplayDate(selectedVivaDetail.end_date)}
                   </div>
                   <div>
-                    <strong>Duration / Qs:</strong>{" "}
-                    {selectedVivaDetail.duration_minutes} mins •{" "}
-                    {selectedVivaDetail.total_questions} Qs
+                    <strong>Questions / Duration / Attempts:</strong> {selectedVivaDetail.total_questions} Qs · {selectedVivaDetail.duration_minutes} mins · {selectedVivaDetail.attempt_limit} attempts
                   </div>
                   <div>
-                    <strong>Difficulty:</strong> {selectedVivaDetail.difficulty}
+                    <strong>Description:</strong> {selectedVivaDetail.description || "—"}
                   </div>
                   <div>
-                    <strong>Attempt Limit:</strong> {selectedVivaDetail.attempt_limit}
+                    <strong>Topics:</strong>{" "}
+                    {selectedVivaDetail.topics.length > 0
+                      ? selectedVivaDetail.topics.join(", ")
+                      : "—"}
                   </div>
+                  {selectedVivaDetail.ai_prompt && (
+                    <div>
+                      <strong>AI Examiner Prompt:</strong>
+                      <pre
+                        style={{
+                          marginTop: "6px",
+                          padding: "10px 12px",
+                          backgroundColor: "#f8fafc",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: "8px",
+                          whiteSpace: "pre-wrap",
+                          fontSize: "12px",
+                        }}
+                      >
+                        {selectedVivaDetail.ai_prompt}
+                      </pre>
+                    </div>
+                  )}
                 </div>
-
-                <div style={{ marginBottom: "16px" }}>
-                  <strong>Topics:</strong>{" "}
-                  {selectedVivaDetail.topics.length > 0
-                    ? selectedVivaDetail.topics.join(", ")
-                    : "None"}
-                </div>
-
-                {selectedVivaDetail.ai_prompt && (
-                  <div>
-                    <strong style={{ display: "block", marginBottom: "6px" }}>
-                      AI Examiner Prompt:
-                    </strong>
-                    <pre
-                      style={{
-                        whiteSpace: "pre-wrap",
-                        backgroundColor: "#f8fafc",
-                        border: "1px solid #e2e8f0",
-                        borderRadius: "10px",
-                        padding: "14px",
-                        fontSize: "12.5px",
-                        lineHeight: 1.55,
-                        margin: 0,
-                        fontFamily: "inherit",
-                      }}
-                    >
-                      {selectedVivaDetail.ai_prompt}
-                    </pre>
-                  </div>
-                )}
-              </div>
-            ) : null}
+              ) : null}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Results Modal */}
+      {/* DELETE CONFIRM MODAL */}
+      {deleteTarget && (
+        <div style={STYLES.modalBackdrop}>
+          <div style={{ ...STYLES.card, width: "100%", maxWidth: "430px", overflow: "hidden" }}>
+            <div style={STYLES.modalHeader}>
+              <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 800 }}>
+                Confirm Delete
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                style={{ border: "none", background: "transparent", cursor: "pointer" }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ padding: "20px" }}>
+              <p style={{ margin: "0 0 18px", fontSize: "13.5px", color: "#334155" }}>
+                Are you sure you want to delete <strong>"{deleteTarget.title}"</strong>? This action cannot be undone.
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  style={STYLES.btnSecondary}
+                  disabled={Boolean(deletingId)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  disabled={Boolean(deletingId)}
+                  style={{
+                    ...STYLES.btnPrimary,
+                    background: "#dc2626",
+                    boxShadow: "none",
+                  }}
+                >
+                  {deletingId ? "Deleting..." : "Delete"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* RESULTS MODAL */}
       {resultsModalOpen && (
-        <div style={STYLES.modalBackdrop} role="dialog" aria-modal="true">
+        <div style={STYLES.modalBackdrop}>
           <div
             style={{
               ...STYLES.card,
               width: "100%",
-              maxWidth: "780px",
+              maxWidth: "760px",
               maxHeight: "88vh",
               overflowY: "auto",
             }}
           >
             <div style={STYLES.modalHeader}>
               <div>
-                <h2 style={{ margin: 0, fontSize: "18px", fontWeight: 800 }}>
-                  Student Results • {resultsViva?.title || ""}
-                </h2>
-                <p style={{ margin: "3px 0 0", fontSize: "12.5px", color: "#475569" }}>
-                  Class {resultsViva?.class_name} • {resultsViva?.subject}
-                </p>
+                <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 800 }}>
+                  Viva Results — {resultsViva?.title}
+                </h3>
               </div>
               <button
                 type="button"
@@ -2767,159 +2483,79 @@ function AdminViva() {
                   setResultsModalOpen(false);
                   setSelectedAttempt(null);
                 }}
-                aria-label="Close results modal"
-                style={{
-                  background: "#ffffff",
-                  border: "1px solid #cbd5e1",
-                  borderRadius: "8px",
-                  padding: "7px",
-                  cursor: "pointer",
-                }}
+                style={{ border: "none", background: "transparent", cursor: "pointer" }}
               >
-                <X size={16} />
+                <X size={20} />
               </button>
             </div>
 
-            <div style={{ padding: "20px" }}>
+            <div style={{ padding: "20px 22px" }}>
               {loadingResults ? (
-                <div style={{ padding: "32px", textAlign: "center", fontSize: "14px" }}>
-                  Loading results...
+                <div style={{ textAlign: "center", padding: "24px", fontWeight: 600 }}>
+                  Loading student results...
                 </div>
               ) : resultsList.length === 0 ? (
-                <div style={{ padding: "32px", textAlign: "center", color: "#64748b", fontSize: "14px" }}>
+                <div style={{ textAlign: "center", padding: "24px", color: "#64748b", fontWeight: 600 }}>
                   No student attempts recorded yet.
                 </div>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-                  {resultsList.map((attempt) => (
-                    <div
-                      key={attempt.id}
-                      style={{
-                        border: "1px solid #e2e8f0",
-                        borderRadius: "11px",
-                        padding: "14px 16px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "12px",
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: "14px" }}>
-                          {attempt.studentName}{" "}
-                          <span style={{ color: "#64748b", fontWeight: 500 }}>
-                            (Class {attempt.studentClass})
-                          </span>
-                        </div>
-                        <div style={{ fontSize: "12.5px", color: "#64748b", marginTop: "2px" }}>
-                          Submitted: {formatDateTime(attempt.attemptDate)} • Status:{" "}
-                          {attempt.attemptStatus}
-                        </div>
-                        {attempt.feedback && (
-                          <div style={{ fontSize: "12.5px", color: "#334155", marginTop: "5px" }}>
-                            Feedback: {attempt.feedback}
-                          </div>
-                        )}
-                      </div>
-
-                      <div style={{ textAlign: "right" }}>
-                        <div style={{ fontWeight: 800, fontSize: "14.5px", color: "#4f46e5" }}>
-                          {attempt.totalScore} / {attempt.maxScore} ({attempt.percentage}%)
-                        </div>
-                        {attempt.answers.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedAttempt((prev) =>
-                                prev?.id === attempt.id ? null : attempt
-                              )
-                            }
-                            style={{
-                              ...STYLES.btnSecondary,
-                              height: "30px",
-                              padding: "0 10px",
-                              fontSize: "12px",
-                              marginTop: "6px",
-                            }}
-                          >
-                            {selectedAttempt?.id === attempt.id
-                              ? "Hide Responses"
-                              : "View Responses"}
-                          </button>
-                        )}
-                      </div>
-
-                      {selectedAttempt?.id === attempt.id &&
-                        attempt.answers.length > 0 && (
-                          <div
-                            style={{
-                              width: "100%",
-                              marginTop: "8px",
-                              paddingTop: "12px",
-                              borderTop: "1px solid #e2e8f0",
-                              fontSize: "12.5px",
-                              lineHeight: 1.5,
-                            }}
-                          >
-                            {attempt.answers.map((ans, idx) => (
-                              <div key={idx} style={{ marginBottom: "10px" }}>
-                                <strong>Q{idx + 1}:</strong>{" "}
-                                {ans.question || ans.prompt || "Question"}
-                                <div style={{ color: "#334155", marginTop: "3px" }}>
-                                  <strong>Answer:</strong> {ans.answer || ans.response || "—"}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                    </div>
-                  ))}
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                    <thead>
+                      <tr style={{ borderBottom: "1.5px solid #e2e8f0", textAlign: "left" }}>
+                        <th style={{ padding: "8px 10px" }}>Student</th>
+                        <th style={{ padding: "8px 10px" }}>Score</th>
+                        <th style={{ padding: "8px 10px" }}>Submitted At</th>
+                        <th style={{ padding: "8px 10px", textAlign: "right" }}>Transcript</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {resultsList.map((attempt, idx) => (
+                        <tr key={attempt.id ?? idx} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                          <td style={{ padding: "9px 10px", fontWeight: 700 }}>
+                            {attempt.student_name || attempt.studentName || `Student #${attempt.student_id || idx + 1}`}
+                          </td>
+                          <td style={{ padding: "9px 10px", fontWeight: 700 }}>
+                            {attempt.score ?? attempt.marks ?? "—"}
+                          </td>
+                          <td style={{ padding: "9px 10px", color: "#475569" }}>
+                            {formatDateTime(attempt.submitted_at || attempt.created_at)}
+                          </td>
+                          <td style={{ padding: "9px 10px", textAlign: "right" }}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedAttempt(attempt)}
+                              style={{ ...STYLES.btnSecondary, height: "30px", padding: "0 10px", fontSize: "12px" }}
+                            >
+                              View
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* Delete Confirmation Modal */}
-      {deleteTarget && (
-        <div style={STYLES.modalBackdrop} role="dialog" aria-modal="true">
-          <div
-            style={{
-              ...STYLES.card,
-              width: "100%",
-              maxWidth: "430px",
-              padding: "22px",
-            }}
-          >
-            <h3 style={{ margin: "0 0 8px", fontSize: "17.5px", fontWeight: 800 }}>
-              Delete AI Viva?
-            </h3>
-            <p style={{ margin: "0 0 20px", fontSize: "13.5px", color: "#475569", lineHeight: 1.5 }}>
-              Are you sure you want to delete <strong>{deleteTarget.title}</strong>?
-              This action cannot be undone.
-            </p>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deletingId === deleteTarget.id}
-                style={STYLES.btnSecondary}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                disabled={deletingId === deleteTarget.id}
-                style={{
-                  ...STYLES.btnPrimary,
-                  background: "#e11d48",
-                }}
-              >
-                {deletingId === deleteTarget.id ? "Deleting..." : "Delete"}
-              </button>
+              {selectedAttempt && (
+                <div
+                  style={{
+                    marginTop: "14px",
+                    padding: "12px 14px",
+                    borderRadius: "10px",
+                    backgroundColor: "#f8fafc",
+                    border: "1px solid #cbd5e1",
+                    fontSize: "12.5px",
+                  }}
+                >
+                  <div style={{ fontWeight: 800, marginBottom: "6px" }}>
+                    Attempt Details
+                  </div>
+                  <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+                    {JSON.stringify(selectedAttempt, null, 2)}
+                  </pre>
+                </div>
+              )}
             </div>
           </div>
         </div>

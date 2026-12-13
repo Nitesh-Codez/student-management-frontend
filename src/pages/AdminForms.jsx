@@ -970,7 +970,7 @@ export const AdminForms = () => {
   };
 
   // POST /api/admin-forms/form/:id/submit
-  const handleSubmitResponse = async (e) => {
+ const handleSubmitResponse = async (e) => {
     if (e && typeof e.preventDefault === "function") {
       e.preventDefault();
     }
@@ -988,6 +988,12 @@ export const AdminForms = () => {
     if (isOnlyOnceForm(previewForm) && (alreadyFilled || hasLocalFilledFlag(fId))) {
       setAlreadyFilled(true);
       triggerToast("Already filled — multiple submissions are not allowed.", "error");
+      return;
+    }
+
+    const cleanName = String(respondentName || "").trim();
+    if (!cleanName) {
+      triggerToast("Please enter your name before submitting the form.", "error");
       return;
     }
 
@@ -1019,12 +1025,11 @@ export const AdminForms = () => {
       }
     }
 
-    const payload = {
-      respondent_name: respondentName.trim() || null,
+   const payload = {
+      respondent_name: cleanName,
       respondent_key: getRespondentKey(),
       answers: answersObject,
     };
-
     setLoading(true);
     try {
       const res = await api.post(
@@ -2556,12 +2561,13 @@ export const AdminForms = () => {
                     Your Name
                   </label>
                   <input
-                    type="text"
-                    placeholder="Enter your full name"
-                    value={respondentName}
-                    onChange={(e) => setRespondentName(e.target.value)}
-                    style={{ ...styles.inputBox, width: "65%" }}
-                  />
+  type="text"
+  required
+  value={respondentName}
+  onChange={(e) => setRespondentName(e.target.value)}
+  placeholder="Enter your name (Required)"
+  style={styles.inputBox}
+/>
                 </div>
 
                 {normalizeQuestions(previewForm?.questions).map((q, idx) => {
