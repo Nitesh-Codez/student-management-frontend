@@ -30,7 +30,7 @@ import InternalMarksSheet from "./pages/StudentInternalmarks";
 import AdminMeeting from "./pages/Meetings/AdminMeeting";
 import AdminReport from "./pages/AdminReport";
 import AdminViva from "./pages/AdminViva";
-
+import AdminForms from "./pages/AdminForms";
 /* STUDENT */
 import StudentDashboard from "./pages/StudentDashboard";
 import StudentProfile from "./pages/StudentProfile";
@@ -141,6 +141,8 @@ function App() {
           <Route path="admin-meeting" element={<AdminMeeting />} />
           <Route path="student-summary" element={<AdminReport />} />
           <Route path="admin-viva-schduele" element={<AdminViva />} />
+          <Route path="admin-forms" element={<AdminForms />} />
+          
         </Route>
 
         {/* STUDENT */}

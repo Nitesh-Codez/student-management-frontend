@@ -1,0 +1,2017 @@
+import React, { useState, useEffect, useCallback } from "react";
+import api from "../services/api";
+
+const BASE_ADMIN_FORMS_PATH = "/api/admin-forms";
+
+export const AdminForms = () => {
+  // Navigation & Active View State: 'dashboard' | 'create' | 'preview' | 'responses'
+  const [activeView, setActiveView] = useState("dashboard");
+  const [selectedFormId, setSelectedFormId] = useState(null);
+
+  // Global UI States
+  const [loading, setLoading] = useState(false);
+  const [toast, setToast] = useState({ show: false, message: "", type: "success" });
+  const [confirmModal, setConfirmModal] = useState({
+    show: false,
+    title: "",
+    message: "",
+    onConfirm: null,
+  });
+
+  // Dashboard State
+  const [forms, setForms] = useState([]);
+
+  // Form Builder State
+  const [formTitle, setFormTitle] = useState("");
+  const [formDescription, setFormDescription] = useState("");
+  const [questions, setQuestions] = useState([
+    {
+      id: 1,
+      questionText: "",
+      type: "Short Answer",
+      required: false,
+      options: ["Option 1"],
+    },
+  ]);
+
+  // Bulk Paste / Auto-Detect State
+  const [showBulkBox, setShowBulkBox] = useState(false);
+  const [bulkRawText, setBulkRawText] = useState("");
+  const [replaceExistingQuestions, setReplaceExistingQuestions] = useState(true);
+
+  // Form Preview & Submission State
+  const [previewForm, setPreviewForm] = useState(null);
+  const [respondentName, setRespondentName] = useState("");
+  const [answers, setAnswers] = useState({});
+  const [submittedSuccess, setSubmittedSuccess] = useState(false);
+
+  // Form Responses State
+  const [responsesData, setResponsesData] = useState([]);
+  const [responsesFormTitle, setResponsesFormTitle] = useState("");
+  const [responsesQuestions, setResponsesQuestions] = useState([]);
+
+  // Avoid duplicate /api/api if api.defaults.baseURL already ends with /api
+  const buildEndpoint = (suffix = "") => {
+    const cleanSuffix = suffix.startsWith("/") ? suffix : `/${suffix}`;
+    const base = String(api?.defaults?.baseURL || "").replace(/\/+$/, "");
+    if (base.endsWith("/api")) {
+      return `/admin-forms${cleanSuffix}`;
+    }
+    return `${BASE_ADMIN_FORMS_PATH}${cleanSuffix}`;
+  };
+
+  // Safe ID extractors
+  const getFormId = (form) => form?.id ?? form?._id ?? form?.form_id ?? null;
+  const getResponseId = (resp) => resp?.id ?? resp?._id ?? resp?.response_id ?? null;
+
+  // Safe array parser for JSONB questions/options if returned as string
+  const normalizeQuestions = (rawQuestions) => {
+    let list = rawQuestions;
+    if (typeof list === "string") {
+      try {
+        list = JSON.parse(list);
+      } catch {
+        list = [];
+      }
+    }
+    if (!Array.isArray(list)) return [];
+    return list.map((q, idx) => {
+      let opts = q?.options;
+      if (typeof opts === "string") {
+        try {
+          opts = JSON.parse(opts);
+        } catch {
+          opts = [];
+        }
+      }
+      return {
+        ...q,
+        id: q?.id ?? idx + 1,
+        questionText: q?.questionText || q?.label || `Question ${idx + 1}`,
+        type: q?.type || "Short Answer",
+        required: Boolean(q?.required),
+        options: Array.isArray(opts) ? opts : [],
+      };
+    });
+  };
+
+  // Safe object parser for JSONB answers if returned as string
+  const normalizeAnswersObject = (rawAnswers) => {
+    if (!rawAnswers) return {};
+    if (typeof rawAnswers === "string") {
+      try {
+        const parsed = JSON.parse(rawAnswers);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+    return typeof rawAnswers === "object" && !Array.isArray(rawAnswers) ? rawAnswers : {};
+  };
+
+  // Helper: Toast Notification
+  const triggerToast = useCallback((message, type = "success") => {
+    setToast({ show: true, message, type });
+    setTimeout(() => {
+      setToast({ show: false, message: "", type: "success" });
+    }, 3500);
+  }, []);
+
+  // Helper: Clean Markdown symbols like **, __, and trailing \
+  const cleanLineText = (str = "") => {
+    return String(str)
+      .replace(/\\+$/g, "")
+      .replace(/\*\*/g, "")
+      .replace(/__/g, "")
+      .replace(/^\*+\s*/, "")
+      .replace(/\*+$/g, "")
+      .trim();
+  };
+
+  // Helper: Shareable URL builder
+  const getShareUrl = (formId) => {
+    if (!formId) return `${window.location.origin}${window.location.pathname}`;
+    return `${window.location.origin}${window.location.pathname}?formId=${encodeURIComponent(
+      formId
+    )}`;
+  };
+
+  const handleCopyShareLink = async (formId) => {
+    if (!formId) {
+      triggerToast("Form ID missing!", "error");
+      return;
+    }
+    const shareUrl = getShareUrl(formId);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      triggerToast("Link copied to clipboard!");
+    } catch {
+      const input = document.createElement("input");
+      input.value = shareUrl;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      document.body.removeChild(input);
+      triggerToast("Link copied to clipboard!");
+    }
+  };
+
+  const handleShareWhatsApp = (formId, title = "Form") => {
+    if (!formId) {
+      triggerToast("Form ID missing!", "error");
+      return;
+    }
+    const shareUrl = getShareUrl(formId);
+    const text = encodeURIComponent(`Please fill out "${title}":\n${shareUrl}`);
+    window.open(`https://wa.me/?text=${text}`, "_blank", "noopener,noreferrer");
+  };
+
+  const handleNativeShare = async (formId, title = "Form") => {
+    if (!formId) {
+      triggerToast("Form ID missing!", "error");
+      return;
+    }
+    const shareUrl = getShareUrl(formId);
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title,
+          text: `Please fill out "${title}"`,
+          url: shareUrl,
+        });
+      } catch (err) {
+        if (err?.name !== "AbortError") {
+          handleCopyShareLink(formId);
+        }
+      }
+    } else {
+      handleCopyShareLink(formId);
+    }
+  };
+
+  // ==========================================
+  // 1. DASHBOARD API CALLS & HANDLERS
+  // ==========================================
+  // GET /api/admin-forms/all-forms
+  const fetchForms = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.get(buildEndpoint("/all-forms"));
+      const data = Array.isArray(res?.data)
+        ? res.data
+        : res?.data?.forms || res?.data?.data || [];
+      setForms(Array.isArray(data) ? data : []);
+    } catch (error) {
+      triggerToast(error?.response?.data?.message || "Failed to fetch forms", "error");
+      setForms([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [triggerToast]);
+
+  // ==========================================
+  // 4. FORM PREVIEW & SUBMIT HANDLERS
+  // ==========================================
+  // GET /api/admin-forms/form/:id
+  const handleOpenPreview = useCallback(
+    async (formId) => {
+      if (!formId) {
+        triggerToast("Form ID missing!", "error");
+        return;
+      }
+      setSelectedFormId(formId);
+      setSubmittedSuccess(false);
+      setRespondentName("");
+      setAnswers({});
+      setActiveView("preview");
+      setLoading(true);
+      try {
+        const res = await api.get(buildEndpoint(`/form/${encodeURIComponent(formId)}`));
+        const rawForm = res?.data?.form || res?.data?.data || res?.data;
+        if (!rawForm || typeof rawForm !== "object") {
+          throw new Error("Invalid form data received");
+        }
+        setPreviewForm({
+          ...rawForm,
+          questions: normalizeQuestions(rawForm.questions),
+        });
+      } catch (error) {
+        triggerToast(error?.response?.data?.message || "Failed to load form", "error");
+        setPreviewForm(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [triggerToast]
+  );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedFormId = params.get("formId");
+    if (sharedFormId) {
+      handleOpenPreview(sharedFormId);
+    } else {
+      fetchForms();
+    }
+  }, [fetchForms, handleOpenPreview]);
+
+  // DELETE /api/admin-forms/delete/:id
+  const handleDeleteFormClick = (form) => {
+    const fId = getFormId(form);
+    if (!fId) {
+      triggerToast("Invalid Form ID!", "error");
+      return;
+    }
+    setConfirmModal({
+      show: true,
+      title: "Delete Form",
+      message: `Are you sure you want to delete "${form?.title || "Untitled Form"}" (ID: ${fId})? All associated responses will be deleted.`,
+      onConfirm: async () => {
+        setConfirmModal({ show: false, title: "", message: "", onConfirm: null });
+        setLoading(true);
+        try {
+          await api.delete(buildEndpoint(`/delete/${encodeURIComponent(fId)}`));
+          if (selectedFormId === fId) {
+            setSelectedFormId(null);
+            setPreviewForm(null);
+          }
+          triggerToast("Form deleted successfully!");
+          await fetchForms();
+        } catch (error) {
+          triggerToast(error?.response?.data?.message || "Failed to delete form", "error");
+          setLoading(false);
+        }
+      },
+    });
+  };
+
+  // ==========================================
+  // 2. SMART BULK TEXT PARSER (AUTO TYPE)
+  // ==========================================
+  const parseBulkQuestionsText = (rawText) => {
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => cleanLineText(l))
+      .filter((l) => l.length > 0);
+
+    const parsed = [];
+    let currentQ = null;
+    let detectedTitle = "";
+    let qCounter = 1;
+
+    const optionRegex = /^(?:[a-dA-D]\s*[\)\.\:\-]|[\•]\s*)/;
+    const questionStartRegex =
+      /^(?:Q\s*\d+\s*[\)\.\:\-]?|\d+\s*[\)\.\:]|Question\s*\d+\s*[\:\-\.]?)\s*/i;
+    const answerKeyLineRegex =
+      /^(?:answer\s*key|correct\s*answer|answer|ans|explanation)\s*:/i;
+
+    const commitCurrentQuestion = () => {
+      if (!currentQ) return;
+      const cleanText = cleanLineText(currentQ.questionText);
+      if (!cleanText) return;
+
+      const cleanOptions = currentQ.options
+        .map((o) => cleanLineText(o))
+        .filter((o) => o && !answerKeyLineRegex.test(o));
+
+      let detectedType = "Short Answer";
+      if (cleanOptions.length >= 2) {
+        detectedType = "Multiple Choice";
+      } else if (
+        cleanText.length > 110 ||
+        /\b(explain|describe|discuss|write a note|elaborate|paragraph)\b/i.test(cleanText)
+      ) {
+        detectedType = "Paragraph";
+      }
+
+      parsed.push({
+        id: qCounter++,
+        questionText: cleanText,
+        type: detectedType,
+        required: false,
+        options: cleanOptions.length > 0 ? cleanOptions : ["Option 1"],
+      });
+    };
+
+    for (const line of lines) {
+      if (answerKeyLineRegex.test(line)) {
+        continue;
+      }
+
+      const isHeadingLine =
+        !currentQ &&
+        !questionStartRegex.test(line) &&
+        !optionRegex.test(line) &&
+        !line.endsWith("?") &&
+        line.length <= 70 &&
+        (/\bmcq\b|\bquiz\b|\btest\b|\bquestions?\b/i.test(line) || /[-–—]/.test(line));
+
+      if (isHeadingLine) {
+        if (!detectedTitle) detectedTitle = line;
+        continue;
+      }
+
+      const isOptionLine = optionRegex.test(line);
+      const isNumberedQuestion = questionStartRegex.test(line);
+
+      if (isOptionLine && currentQ && !isNumberedQuestion) {
+        const optText = cleanLineText(line.replace(optionRegex, ""));
+        if (optText) {
+          currentQ.options.push(optText);
+        }
+        continue;
+      }
+
+      if (isNumberedQuestion) {
+        commitCurrentQuestion();
+        currentQ = {
+          questionText: cleanLineText(line.replace(questionStartRegex, "")),
+          options: [],
+        };
+        continue;
+      }
+
+      if (!currentQ) {
+        currentQ = { questionText: line, options: [] };
+      } else if (currentQ.options.length > 0) {
+        commitCurrentQuestion();
+        currentQ = { questionText: line, options: [] };
+      } else if (currentQ.questionText.endsWith("?") || line.endsWith("?")) {
+        commitCurrentQuestion();
+        currentQ = { questionText: line, options: [] };
+      } else {
+        currentQ.questionText = `${currentQ.questionText} ${line}`;
+      }
+    }
+
+    commitCurrentQuestion();
+    return { parsed, detectedTitle };
+  };
+
+  const handleApplyBulkQuestions = () => {
+    if (!bulkRawText.trim()) {
+      triggerToast("Please paste questions or MCQs first.", "error");
+      return;
+    }
+
+    const { parsed: parsedList, detectedTitle } = parseBulkQuestionsText(bulkRawText);
+    if (parsedList.length === 0) {
+      triggerToast("Could not detect any valid questions from the pasted text.", "error");
+      return;
+    }
+
+    if (!formTitle.trim() && detectedTitle) {
+      setFormTitle(detectedTitle);
+    }
+
+    setQuestions((prev) => {
+      if (replaceExistingQuestions) {
+        return parsedList;
+      }
+      const hasOnlyEmptyDefault =
+        prev.length === 1 &&
+        !prev[0].questionText.trim() &&
+        prev[0].options.length === 1 &&
+        prev[0].options[0] === "Option 1";
+      if (hasOnlyEmptyDefault) return parsedList;
+
+      const maxId = prev.reduce((m, item) => Math.max(m, Number(item.id) || 0), 0);
+      const offsetList = parsedList.map((item, idx) => ({
+        ...item,
+        id: maxId + idx + 1,
+      }));
+      return [...prev, ...offsetList];
+    });
+
+    const mcqCount = parsedList.filter((q) => q.type === "Multiple Choice").length;
+    const textCount = parsedList.length - mcqCount;
+    triggerToast(
+      `Added ${parsedList.length} questions (${mcqCount} MCQ, ${textCount} Text)!`
+    );
+    setShowBulkBox(false);
+  };
+
+  // ==========================================
+  // 3. CREATE FORM HANDLERS
+  // ==========================================
+  const handleOpenCreate = () => {
+    setFormTitle("");
+    setFormDescription("");
+    setBulkRawText("");
+    setShowBulkBox(false);
+    setQuestions([
+      {
+        id: 1,
+        questionText: "",
+        type: "Short Answer",
+        required: false,
+        options: ["Option 1"],
+      },
+    ]);
+    setActiveView("create");
+  };
+
+  const addQuestion = () => {
+    setQuestions((prev) => {
+      const nextId =
+        prev.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
+      return [
+        ...prev,
+        {
+          id: nextId,
+          questionText: "",
+          type: "Short Answer",
+          required: false,
+          options: ["Option 1"],
+        },
+      ];
+    });
+  };
+
+  const removeQuestion = (id) => {
+    if (questions.length === 1) {
+      triggerToast("A form must have at least one question.", "error");
+      return;
+    }
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+  };
+
+  const updateQuestion = (id, field, value) => {
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== id) return q;
+        const updated = { ...q, [field]: value };
+        if (
+          field === "type" &&
+          ["Multiple Choice", "Checkboxes", "Dropdown"].includes(value) &&
+          (!updated.options || updated.options.length === 0)
+        ) {
+          updated.options = ["Option 1"];
+        }
+        return updated;
+      })
+    );
+  };
+
+  const addOption = (qId) => {
+    setQuestions((prev) =>
+      prev.map((q) =>
+        q.id === qId
+          ? { ...q, options: [...q.options, `Option ${q.options.length + 1}`] }
+          : q
+      )
+    );
+  };
+
+  const updateOption = (qId, optIdx, value) => {
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        const newOpts = [...q.options];
+        newOpts[optIdx] = value;
+        return { ...q, options: newOpts };
+      })
+    );
+  };
+
+  const removeOption = (qId, optIdx) => {
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        if (q.options.length <= 1) return q;
+        return { ...q, options: q.options.filter((_, idx) => idx !== optIdx) };
+      })
+    );
+  };
+
+  // POST /api/admin-forms/create
+  const handleSaveForm = async (e) => {
+    if (e && typeof e.preventDefault === "function") {
+      e.preventDefault();
+    }
+    if (!formTitle.trim()) {
+      triggerToast("Please enter a form title.", "error");
+      return;
+    }
+
+    for (let i = 0; i < questions.length; i++) {
+      if (!questions[i].questionText.trim()) {
+        triggerToast(`Question ${i + 1} cannot be empty.`, "error");
+        return;
+      }
+    }
+
+    const formattedQuestions = questions.map((q, idx) => ({
+      id: q.id ?? idx + 1,
+      questionText: q.questionText.trim(),
+      label: q.questionText.trim(),
+      type: q.type,
+      required: Boolean(q.required),
+      options: ["Multiple Choice", "Checkboxes", "Dropdown"].includes(q.type)
+        ? q.options.filter((o) => String(o).trim() !== "")
+        : [],
+    }));
+
+    const payload = {
+      title: formTitle.trim(),
+      description: formDescription.trim(),
+      questions: formattedQuestions,
+    };
+
+    setLoading(true);
+    try {
+      const res = await api.post(buildEndpoint("/create"), payload);
+      const createdId = getFormId(res?.data?.form || res?.data?.data || res?.data);
+      triggerToast(
+        createdId ? `Form created successfully (ID: ${createdId})` : "Form created successfully!"
+      );
+      setActiveView("dashboard");
+      await fetchForms();
+    } catch (error) {
+      triggerToast(error?.response?.data?.message || "Failed to save form", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAnswerChange = (qId, value, isCheckbox = false) => {
+    if (!isCheckbox) {
+      setAnswers((prev) => ({ ...prev, [qId]: value }));
+    } else {
+      setAnswers((prev) => {
+        const currentArr = Array.isArray(prev[qId]) ? prev[qId] : [];
+        if (currentArr.includes(value)) {
+          return { ...prev, [qId]: currentArr.filter((item) => item !== value) };
+        }
+        return { ...prev, [qId]: [...currentArr, value] };
+      });
+    }
+  };
+
+  // POST /api/admin-forms/form/:id/submit
+  const handleSubmitResponse = async (e) => {
+    if (e && typeof e.preventDefault === "function") {
+      e.preventDefault();
+    }
+    if (!previewForm) return;
+    const fId = selectedFormId || getFormId(previewForm);
+    if (!fId) {
+      triggerToast("Form ID missing!", "error");
+      return;
+    }
+
+    const formQuestions = normalizeQuestions(previewForm.questions);
+    const answersObject = {};
+
+    for (let i = 0; i < formQuestions.length; i++) {
+      const q = formQuestions[i];
+      const qId = String(q.id ?? i + 1);
+      const val = answers[qId];
+
+      if (q.required) {
+        if (
+          val === undefined ||
+          val === null ||
+          String(val).trim() === "" ||
+          (Array.isArray(val) && val.length === 0)
+        ) {
+          triggerToast(
+            `Please answer required question: "${q.questionText || q.label}"`,
+            "error"
+          );
+          return;
+        }
+      }
+
+      if (val !== undefined) {
+        answersObject[qId] = val;
+      }
+    }
+
+    const payload = {
+      respondent_name: respondentName.trim() || null,
+      answers: answersObject,
+    };
+
+    setLoading(true);
+    try {
+      const res = await api.post(
+        buildEndpoint(`/form/${encodeURIComponent(fId)}/submit`),
+        payload
+      );
+      const respId = getResponseId(res?.data?.response || res?.data);
+      setSubmittedSuccess(true);
+      triggerToast(
+        respId ? `Response submitted (ID: ${respId})` : "Response submitted successfully!"
+      );
+    } catch (error) {
+      triggerToast(error?.response?.data?.message || "Failed to submit response", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ==========================================
+  // 5. FORM RESPONSES HANDLERS
+  // ==========================================
+  // GET /api/admin-forms/form/:id/responses
+  const handleOpenResponses = async (form) => {
+    const fId = typeof form === "object" ? getFormId(form) : form;
+    if (!fId) {
+      triggerToast("Form ID missing!", "error");
+      return;
+    }
+    setSelectedFormId(fId);
+    setResponsesFormTitle(form?.title || "Form Responses");
+    const existingQs = normalizeQuestions(form?.questions);
+    setResponsesQuestions(existingQs);
+    setActiveView("responses");
+    setLoading(true);
+    try {
+      const [respRes, formRes] = await Promise.all([
+        api.get(buildEndpoint(`/form/${encodeURIComponent(fId)}/responses`)),
+        existingQs.length === 0
+          ? api.get(buildEndpoint(`/form/${encodeURIComponent(fId)}`))
+          : Promise.resolve(null),
+      ]);
+
+      const list = Array.isArray(respRes?.data)
+        ? respRes.data
+        : respRes?.data?.responses || respRes?.data?.data || [];
+      setResponsesData(Array.isArray(list) ? list : []);
+
+      if (formRes) {
+        const formObj = formRes?.data?.form || formRes?.data?.data || formRes?.data;
+        setResponsesQuestions(normalizeQuestions(formObj?.questions));
+        if (formObj?.title) {
+          setResponsesFormTitle(formObj.title);
+        }
+      }
+    } catch (error) {
+      triggerToast(error?.response?.data?.message || "Failed to load responses", "error");
+      setResponsesData([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // DELETE /api/admin-forms/response/:responseId
+  const handleDeleteResponseClick = (resp) => {
+    const rId = typeof resp === "object" ? getResponseId(resp) : resp;
+    if (!rId) {
+      triggerToast("Response ID missing!", "error");
+      return;
+    }
+    setConfirmModal({
+      show: true,
+      title: "Delete Response",
+      message: `Are you sure you want to delete response #${rId}? This action cannot be undone.`,
+      onConfirm: async () => {
+        setConfirmModal({ show: false, title: "", message: "", onConfirm: null });
+        setLoading(true);
+        try {
+          await api.delete(buildEndpoint(`/response/${encodeURIComponent(rId)}`));
+          triggerToast("Response deleted successfully!");
+          setResponsesData((prev) => prev.filter((r) => getResponseId(r) !== rId));
+        } catch (error) {
+          triggerToast(error?.response?.data?.message || "Failed to delete response", "error");
+        } finally {
+          setLoading(false);
+        }
+      },
+    });
+  };
+
+  const getAnswerDisplay = (responseObj, question, qIndex) => {
+    const qId = String(question?.id ?? qIndex + 1);
+    const ansSource = normalizeAnswersObject(responseObj?.answers);
+    const val = ansSource[qId] ?? ansSource[question?.id];
+
+    if (Array.isArray(val)) return val.join(", ") || "-";
+    if (val === null || val === undefined || val === "") return "-";
+    return String(val);
+  };
+
+  // ==========================================
+  // INLINE STYLES (Google Forms Inspired UI)
+  // ==========================================
+  const styles = {
+    wrapper: {
+      display: "flex",
+      minHeight: "100vh",
+      backgroundColor: "#f0ebf8",
+      fontFamily: "'Inter', 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif",
+      color: "#202124",
+    },
+    sidebar: {
+      width: "250px",
+      backgroundColor: "#ffffff",
+      borderRight: "1px solid #e0e0e0",
+      display: "flex",
+      flexDirection: "column",
+      padding: "24px 16px",
+      boxShadow: "2px 0 8px rgba(0,0,0,0.03)",
+      flexShrink: 0,
+    },
+    brand: {
+      display: "flex",
+      alignItems: "center",
+      gap: "12px",
+      padding: "0 8px 24px 8px",
+      borderBottom: "1px solid #f1f3f4",
+      marginBottom: "20px",
+    },
+    brandIcon: {
+      width: "36px",
+      height: "36px",
+      borderRadius: "8px",
+      backgroundColor: "#673ab7",
+      color: "#ffffff",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontWeight: "bold",
+      fontSize: "18px",
+    },
+    brandTitle: {
+      fontSize: "19px",
+      fontWeight: "600",
+      color: "#202124",
+      margin: 0,
+    },
+    navItem: (isActive) => ({
+      display: "flex",
+      alignItems: "center",
+      gap: "12px",
+      padding: "12px 16px",
+      borderRadius: "0 24px 24px 0",
+      marginLeft: "-16px",
+      marginBottom: "6px",
+      cursor: "pointer",
+      fontSize: "14px",
+      fontWeight: isActive ? "600" : "500",
+      backgroundColor: isActive ? "#f3e8fd" : "transparent",
+      color: isActive ? "#673ab7" : "#5f6368",
+      border: "none",
+      textAlign: "left",
+      transition: "all 0.2s ease",
+    }),
+    main: {
+      flex: 1,
+      padding: "32px 40px",
+      overflowY: "auto",
+      maxWidth: "100%",
+    },
+    topHeader: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      flexWrap: "wrap",
+      gap: "16px",
+      marginBottom: "28px",
+    },
+    pageTitle: {
+      fontSize: "26px",
+      fontWeight: "600",
+      color: "#202124",
+      margin: 0,
+    },
+    pageSubtitle: {
+      fontSize: "14px",
+      color: "#5f6368",
+      margin: "4px 0 0 0",
+    },
+    primaryBtn: {
+      backgroundColor: "#673ab7",
+      color: "#ffffff",
+      border: "none",
+      borderRadius: "6px",
+      padding: "10px 18px",
+      fontSize: "13.5px",
+      fontWeight: "500",
+      cursor: "pointer",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+      boxShadow: "0 1px 3px rgba(103, 58, 183, 0.3)",
+    },
+    secondaryBtn: {
+      backgroundColor: "#ffffff",
+      color: "#673ab7",
+      border: "1px solid #dadce0",
+      borderRadius: "6px",
+      padding: "8px 14px",
+      fontSize: "13px",
+      fontWeight: "500",
+      cursor: "pointer",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+    },
+    whatsappBtn: {
+      backgroundColor: "#25D366",
+      color: "#ffffff",
+      border: "none",
+      borderRadius: "6px",
+      padding: "8px 14px",
+      fontSize: "13px",
+      fontWeight: "500",
+      cursor: "pointer",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+    },
+    dangerBtn: {
+      backgroundColor: "#ffffff",
+      color: "#d93025",
+      border: "1px solid #fad2cf",
+      borderRadius: "6px",
+      padding: "8px 14px",
+      fontSize: "13px",
+      fontWeight: "500",
+      cursor: "pointer",
+    },
+    grid: {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))",
+      gap: "22px",
+    },
+    formCard: {
+      backgroundColor: "#ffffff",
+      borderRadius: "10px",
+      border: "1px solid #dadce0",
+      borderTop: "6px solid #673ab7",
+      padding: "22px",
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "space-between",
+      boxShadow: "0 2px 6px rgba(0,0,0,0.04)",
+    },
+    cardTitle: {
+      fontSize: "18px",
+      fontWeight: "600",
+      color: "#202124",
+      margin: "0 0 8px 0",
+    },
+    cardDesc: {
+      fontSize: "14px",
+      color: "#5f6368",
+      margin: "0 0 16px 0",
+      lineHeight: "1.4",
+      display: "-webkit-box",
+      WebkitLineClamp: 2,
+      WebkitBoxOrient: "vertical",
+      overflow: "hidden",
+    },
+    metaRow: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      fontSize: "12px",
+      color: "#5f6368",
+      backgroundColor: "#f8f9fa",
+      padding: "8px 12px",
+      borderRadius: "6px",
+      marginBottom: "14px",
+    },
+    badge: {
+      backgroundColor: "#f3e8fd",
+      color: "#673ab7",
+      fontWeight: "600",
+      padding: "3px 10px",
+      borderRadius: "12px",
+      fontSize: "12px",
+    },
+    cardActions: {
+      display: "flex",
+      flexWrap: "wrap",
+      gap: "8px",
+      borderTop: "1px solid #f1f3f4",
+      paddingTop: "14px",
+    },
+    builderContainer: {
+      maxWidth: "780px",
+      margin: "0 auto",
+    },
+    gFormHeaderCard: {
+      backgroundColor: "#ffffff",
+      borderRadius: "10px",
+      border: "1px solid #dadce0",
+      borderTop: "10px solid #673ab7",
+      padding: "28px",
+      marginBottom: "20px",
+      boxShadow: "0 1px 4px rgba(0,0,0,0.05)",
+    },
+    bulkCard: {
+      backgroundColor: "#faf7ff",
+      borderRadius: "10px",
+      border: "1px solid #d1c4e9",
+      padding: "22px",
+      marginBottom: "20px",
+      boxShadow: "0 2px 6px rgba(103, 58, 183, 0.08)",
+    },
+    titleInput: {
+      width: "100%",
+      fontSize: "28px",
+      fontWeight: "500",
+      border: "none",
+      borderBottom: "1px solid #e0e0e0",
+      padding: "8px 0",
+      marginBottom: "14px",
+      outline: "none",
+      color: "#202124",
+      boxSizing: "border-box",
+    },
+    descInput: {
+      width: "100%",
+      fontSize: "15px",
+      border: "none",
+      borderBottom: "1px solid #e0e0e0",
+      padding: "8px 0",
+      outline: "none",
+      color: "#5f6368",
+      boxSizing: "border-box",
+    },
+    questionCard: {
+      backgroundColor: "#ffffff",
+      borderRadius: "10px",
+      border: "1px solid #dadce0",
+      borderLeft: "5px solid #673ab7",
+      padding: "24px",
+      marginBottom: "18px",
+      boxShadow: "0 1px 4px rgba(0,0,0,0.04)",
+    },
+    qTopRow: {
+      display: "flex",
+      gap: "16px",
+      flexWrap: "wrap",
+      marginBottom: "16px",
+    },
+    inputBox: {
+      flex: 1,
+      minWidth: "240px",
+      padding: "12px 14px",
+      fontSize: "15px",
+      backgroundColor: "#f8f9fa",
+      border: "none",
+      borderBottom: "2px solid #dadce0",
+      borderRadius: "4px 4px 0 0",
+      outline: "none",
+      color: "#202124",
+    },
+    selectBox: {
+      padding: "10px 14px",
+      fontSize: "14px",
+      border: "1px solid #dadce0",
+      borderRadius: "6px",
+      backgroundColor: "#ffffff",
+      color: "#202124",
+      outline: "none",
+      minWidth: "180px",
+    },
+    qFooter: {
+      display: "flex",
+      justifyContent: "flex-end",
+      alignItems: "center",
+      gap: "20px",
+      borderTop: "1px solid #f1f3f4",
+      paddingTop: "14px",
+      marginTop: "16px",
+    },
+    tableWrapper: {
+      backgroundColor: "#ffffff",
+      borderRadius: "10px",
+      border: "1px solid #dadce0",
+      overflowX: "auto",
+      boxShadow: "0 2px 6px rgba(0,0,0,0.04)",
+    },
+    table: {
+      width: "100%",
+      borderCollapse: "collapse",
+      textAlign: "left",
+      fontSize: "14px",
+    },
+    th: {
+      backgroundColor: "#f8f9fa",
+      color: "#3c4043",
+      fontWeight: "600",
+      padding: "14px 16px",
+      borderBottom: "2px solid #e0e0e0",
+      whiteSpace: "nowrap",
+    },
+    td: {
+      padding: "14px 16px",
+      borderBottom: "1px solid #f1f3f4",
+      color: "#202124",
+      verticalAlign: "top",
+    },
+    toast: {
+      position: "fixed",
+      bottom: "24px",
+      right: "24px",
+      backgroundColor: toast.type === "error" ? "#d93025" : "#323232",
+      color: "#ffffff",
+      padding: "14px 22px",
+      borderRadius: "8px",
+      boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
+      fontSize: "14px",
+      fontWeight: "500",
+      zIndex: 1000,
+    },
+    modalOverlay: {
+      position: "fixed",
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: "rgba(0,0,0,0.45)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      zIndex: 999,
+      padding: "16px",
+    },
+    modalBox: {
+      backgroundColor: "#ffffff",
+      borderRadius: "12px",
+      padding: "24px",
+      maxWidth: "420px",
+      width: "100%",
+      boxShadow: "0 8px 24px rgba(0,0,0,0.15)",
+    },
+    loaderOverlay: {
+      display: "flex",
+      justifyContent: "center",
+      alignItems: "center",
+      padding: "48px",
+      color: "#673ab7",
+      fontWeight: "600",
+      fontSize: "16px",
+    },
+  };
+
+  return (
+    <div style={styles.wrapper}>
+      {/* LEFT SIDEBAR NAVIGATION */}
+      <aside style={styles.sidebar}>
+        <div style={styles.brand}>
+          <div style={styles.brandIcon}>F</div>
+          <div>
+            <h2 style={styles.brandTitle}>FormAdmin</h2>
+            <span style={{ fontSize: "11px", color: "#5f6368" }}>Management Workspace</span>
+          </div>
+        </div>
+
+        <button
+          style={styles.navItem(activeView === "dashboard")}
+          onClick={() => {
+            window.history.replaceState({}, "", window.location.pathname);
+            setActiveView("dashboard");
+            fetchForms();
+          }}
+        >
+          <span>📋</span> All Forms Dashboard
+        </button>
+
+        <button style={styles.navItem(activeView === "create")} onClick={handleOpenCreate}>
+          <span>➕</span> Create New Form
+        </button>
+
+        {selectedFormId && (
+          <>
+            <div
+              style={{
+                fontSize: "11px",
+                fontWeight: "600",
+                color: "#80868b",
+                textTransform: "uppercase",
+                margin: "20px 8px 8px 8px",
+              }}
+            >
+              Active Form (#{selectedFormId})
+            </div>
+            <button
+              style={styles.navItem(activeView === "preview")}
+              onClick={() => handleOpenPreview(selectedFormId)}
+            >
+              <span>👁️</span> Form Preview
+            </button>
+            <button
+              style={styles.navItem(activeView === "responses")}
+              onClick={() =>
+                handleOpenResponses({
+                  id: selectedFormId,
+                  title: responsesFormTitle || previewForm?.title || "Form Responses",
+                  questions: previewForm?.questions || responsesQuestions,
+                })
+              }
+            >
+              <span>📊</span> View Responses
+            </button>
+          </>
+        )}
+      </aside>
+
+      {/* MAIN CONTENT AREA */}
+      <main style={styles.main}>
+        {loading && <div style={styles.loaderOverlay}>Loading data from server...</div>}
+
+        {/* ==============================================================
+            VIEW 1: ADMIN FORMS DASHBOARD
+        ============================================================== */}
+        {!loading && activeView === "dashboard" && (
+          <div>
+            <div style={styles.topHeader}>
+              <div>
+                <h1 style={styles.pageTitle}>My Forms</h1>
+                <p style={styles.pageSubtitle}>
+                  Create, manage, share, and analyze your forms in one place
+                </p>
+              </div>
+              <button style={styles.primaryBtn} onClick={handleOpenCreate}>
+                <span>+</span> Create New Form
+              </button>
+            </div>
+
+            {forms.length === 0 ? (
+              <div
+                style={{
+                  backgroundColor: "#ffffff",
+                  borderRadius: "12px",
+                  padding: "60px 24px",
+                  textAlign: "center",
+                  border: "1px dashed #dadce0",
+                }}
+              >
+                <div style={{ fontSize: "44px", marginBottom: "12px" }}>📝</div>
+                <h3 style={{ margin: "0 0 8px 0", fontSize: "19px" }}>No forms created yet</h3>
+                <p style={{ color: "#5f6368", marginBottom: "20px", fontSize: "14px" }}>
+                  Click the button below to build your first form and start collecting responses.
+                </p>
+                <button style={styles.primaryBtn} onClick={handleOpenCreate}>
+                  + Create Your First Form
+                </button>
+              </div>
+            ) : (
+              <div style={styles.grid}>
+                {forms.map((form, idx) => {
+                  const fId = getFormId(form);
+                  const createdDate = form?.created_at || form?.createdAt;
+                  const totalResponses =
+                    form?.total_responses ??
+                    form?.response_count ??
+                    form?.responsesCount ??
+                    (Array.isArray(form?.responses) ? form.responses.length : 0);
+
+                  return (
+                    <div key={fId ?? `form_card_${idx}`} style={styles.formCard}>
+                      <div>
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            gap: "8px",
+                          }}
+                        >
+                          <h3 style={styles.cardTitle}>{form?.title || "Untitled Form"}</h3>
+                          <span style={{ fontSize: "12px", color: "#80868b" }}>
+                            #{fId ?? "N/A"}
+                          </span>
+                        </div>
+                        <p style={styles.cardDesc}>
+                          {form?.description || "No description provided."}
+                        </p>
+                      </div>
+
+                      <div>
+                        <div style={styles.metaRow}>
+                          <span>
+                            📅{" "}
+                            {createdDate
+                              ? new Date(createdDate).toLocaleDateString()
+                              : "Recently created"}
+                          </span>
+                          <span style={styles.badge}>{totalResponses} Responses</span>
+                        </div>
+
+                        <div style={styles.cardActions}>
+                          <button
+                            style={styles.primaryBtn}
+                            onClick={() => handleOpenResponses(form)}
+                          >
+                            Responses
+                          </button>
+                          <button
+                            style={styles.secondaryBtn}
+                            onClick={() => handleOpenPreview(fId)}
+                          >
+                            Preview
+                          </button>
+                          <button
+                            style={styles.whatsappBtn}
+                            onClick={() => handleShareWhatsApp(fId, form?.title)}
+                          >
+                            WhatsApp
+                          </button>
+                          <button
+                            style={styles.secondaryBtn}
+                            onClick={() => handleCopyShareLink(fId)}
+                          >
+                            Copy Link
+                          </button>
+                          <button
+                            style={styles.dangerBtn}
+                            onClick={() => handleDeleteFormClick(form)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==============================================================
+            VIEW 2: CREATE FORM BUILDER + SMART BULK PASTE
+        ============================================================== */}
+        {!loading && activeView === "create" && (
+          <div style={styles.builderContainer}>
+            <div style={styles.topHeader}>
+              <div>
+                <h1 style={styles.pageTitle}>Form Builder</h1>
+                <p style={styles.pageSubtitle}>
+                  Add manually or paste ChatGPT MCQs for auto type detection
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={() => setShowBulkBox((prev) => !prev)}
+                >
+                  ✨ {showBulkBox ? "Hide Smart Paste" : "Smart Paste (ChatGPT / MCQ)"}
+                </button>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={() => setActiveView("dashboard")}
+                >
+                  Cancel
+                </button>
+                <button type="button" style={styles.primaryBtn} onClick={handleSaveForm}>
+                  Save Form
+                </button>
+              </div>
+            </div>
+
+            {showBulkBox && (
+              <div style={styles.bulkCard}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginBottom: "8px",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <h3 style={{ margin: 0, fontSize: "16px", color: "#4a148c" }}>
+                    ✨ Paste Questions / MCQs from ChatGPT
+                  </h3>
+                  <span style={styles.badge}>Auto MCQ & Short Answer Detection</span>
+                </div>
+                <p style={{ margin: "0 0 12px 0", fontSize: "13px", color: "#5f6368" }}>
+                  Paste raw questions or MCQs below. Options like <strong>A) ...</strong>{" "}
+                  automatically become <strong>Multiple Choice</strong>, and optionless lines
+                  become <strong>Short Answer</strong> or <strong>Paragraph</strong>.
+                </p>
+
+                <textarea
+                  rows={7}
+                  value={bulkRawText}
+                  onChange={(e) => setBulkRawText(e.target.value)}
+                  placeholder={`Example:\nQ1. Which hook is used to manage state in React?\nA) useEffect\nB) useState\nC) useRef\nD) useMemo\n\nAnswer Key: 1-B`}
+                  style={{
+                    width: "100%",
+                    padding: "12px",
+                    borderRadius: "8px",
+                    border: "1px solid #b39ddb",
+                    backgroundColor: "#ffffff",
+                    fontSize: "13.5px",
+                    lineHeight: "1.5",
+                    outline: "none",
+                    boxSizing: "border-box",
+                    marginBottom: "12px",
+                  }}
+                />
+
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "12px",
+                  }}
+                >
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      fontSize: "13px",
+                      color: "#3c4043",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={replaceExistingQuestions}
+                      onChange={(e) => setReplaceExistingQuestions(e.target.checked)}
+                      style={{ accentColor: "#673ab7" }}
+                    />
+                    Replace current questions in builder
+                  </label>
+
+                  <div style={{ display: "flex", gap: "10px" }}>
+                    <button
+                      type="button"
+                      style={styles.secondaryBtn}
+                      onClick={() => setBulkRawText("")}
+                    >
+                      Clear Text
+                    </button>
+                    <button
+                      type="button"
+                      style={styles.primaryBtn}
+                      onClick={handleApplyBulkQuestions}
+                    >
+                      Auto-Set Into Form
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveForm}>
+              <div style={styles.gFormHeaderCard}>
+                <input
+                  type="text"
+                  placeholder="Form Title (e.g., Student Feedback)"
+                  value={formTitle}
+                  onChange={(e) => setFormTitle(e.target.value)}
+                  style={styles.titleInput}
+                  required
+                />
+                <input
+                  type="text"
+                  placeholder="Form description"
+                  value={formDescription}
+                  onChange={(e) => setFormDescription(e.target.value)}
+                  style={styles.descInput}
+                />
+              </div>
+
+              {questions.map((q, index) => {
+                const hasOptions = ["Multiple Choice", "Checkboxes", "Dropdown"].includes(q.type);
+                return (
+                  <div key={q.id} style={styles.questionCard}>
+                    <div style={styles.qTopRow}>
+                      <input
+                        type="text"
+                        placeholder={`Question ${index + 1}`}
+                        value={q.questionText}
+                        onChange={(e) => updateQuestion(q.id, "questionText", e.target.value)}
+                        style={styles.inputBox}
+                        required
+                      />
+                      <select
+                        value={q.type}
+                        onChange={(e) => updateQuestion(q.id, "type", e.target.value)}
+                        style={styles.selectBox}
+                      >
+                        <option value="Short Answer">Short Answer</option>
+                        <option value="Paragraph">Paragraph</option>
+                        <option value="Multiple Choice">Multiple Choice</option>
+                        <option value="Checkboxes">Checkboxes</option>
+                        <option value="Dropdown">Dropdown</option>
+                      </select>
+                    </div>
+
+                    {!hasOptions ? (
+                      <div
+                        style={{
+                          padding: "10px 0",
+                          color: "#80868b",
+                          fontSize: "13px",
+                          borderBottom: "1px dotted #dadce0",
+                          width: q.type === "Short Answer" ? "50%" : "85%",
+                        }}
+                      >
+                        {q.type === "Short Answer" ? "Short answer text" : "Long answer text"}
+                      </div>
+                    ) : (
+                      <div style={{ marginTop: "10px" }}>
+                        {(q.options || []).map((opt, optIdx) => (
+                          <div
+                            key={optIdx}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "10px",
+                              marginBottom: "8px",
+                            }}
+                          >
+                            <span style={{ color: "#80868b", fontSize: "14px" }}>
+                              {q.type === "Multiple Choice"
+                                ? "🔘"
+                                : q.type === "Checkboxes"
+                                ? "☑️"
+                                : `${optIdx + 1}.`}
+                            </span>
+                            <input
+                              type="text"
+                              value={opt}
+                              onChange={(e) => updateOption(q.id, optIdx, e.target.value)}
+                              placeholder={`Option ${optIdx + 1}`}
+                              style={{
+                                flex: 1,
+                                padding: "7px 10px",
+                                border: "none",
+                                borderBottom: "1px solid #dadce0",
+                                fontSize: "14px",
+                                outline: "none",
+                              }}
+                            />
+                            {(q.options || []).length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeOption(q.id, optIdx)}
+                                style={{
+                                  background: "none",
+                                  border: "none",
+                                  color: "#5f6368",
+                                  cursor: "pointer",
+                                  fontSize: "16px",
+                                }}
+                                title="Remove option"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => addOption(q.id)}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            color: "#673ab7",
+                            fontSize: "13px",
+                            fontWeight: "500",
+                            cursor: "pointer",
+                            marginTop: "6px",
+                            padding: "4px 0",
+                          }}
+                        >
+                          + Add option
+                        </button>
+                      </div>
+                    )}
+
+                    <div style={styles.qFooter}>
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          fontSize: "13px",
+                          color: "#3c4043",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(q.required)}
+                          onChange={(e) => updateQuestion(q.id, "required", e.target.checked)}
+                          style={{ accentColor: "#673ab7", width: "16px", height: "16px" }}
+                        />
+                        Required
+                      </label>
+
+                      <button
+                        type="button"
+                        onClick={() => removeQuestion(q.id)}
+                        style={styles.dangerBtn}
+                      >
+                        Remove Question
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginTop: "20px",
+                  paddingBottom: "40px",
+                }}
+              >
+                <button type="button" style={styles.secondaryBtn} onClick={addQuestion}>
+                  + Add Question
+                </button>
+                <button type="submit" style={styles.primaryBtn}>
+                  Save Form
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* ==============================================================
+            VIEW 3: FORM PREVIEW & PUBLIC SUBMISSION
+        ============================================================== */}
+        {!loading && activeView === "preview" && previewForm && (
+          <div style={styles.builderContainer}>
+            <div
+              style={{
+                backgroundColor: "#ffffff",
+                border: "1px solid #dadce0",
+                borderRadius: "8px",
+                padding: "14px 20px",
+                marginBottom: "20px",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "12px",
+              }}
+            >
+              <div style={{ fontSize: "13px", color: "#3c4043", wordBreak: "break-all" }}>
+                <strong>Public Share Link (#{selectedFormId}):</strong>{" "}
+                <span style={{ color: "#673ab7" }}>{getShareUrl(selectedFormId)}</span>
+              </div>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  style={styles.whatsappBtn}
+                  onClick={() => handleShareWhatsApp(selectedFormId, previewForm?.title)}
+                >
+                  WhatsApp
+                </button>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={() => handleNativeShare(selectedFormId, previewForm?.title)}
+                >
+                  Share
+                </button>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={() => handleCopyShareLink(selectedFormId)}
+                >
+                  Copy Link
+                </button>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={() => setActiveView("dashboard")}
+                >
+                  Back
+                </button>
+              </div>
+            </div>
+
+            {submittedSuccess ? (
+              <div style={styles.gFormHeaderCard}>
+                <h2 style={{ margin: "0 0 10px 0", color: "#202124" }}>
+                  {previewForm?.title || "Form"}
+                </h2>
+                <p style={{ color: "#1e8e3e", fontWeight: "500", marginBottom: "20px" }}>
+                  Your response has been recorded.
+                </p>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={() => {
+                    setAnswers({});
+                    setRespondentName("");
+                    setSubmittedSuccess(false);
+                  }}
+                >
+                  Submit another response
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitResponse}>
+                <div style={styles.gFormHeaderCard}>
+                  <h1 style={{ margin: "0 0 10px 0", fontSize: "28px", fontWeight: "500" }}>
+                    {previewForm?.title || "Untitled Form"}
+                  </h1>
+                  {previewForm?.description && (
+                    <p style={{ margin: "0 0 12px 0", color: "#5f6368", fontSize: "15px" }}>
+                      {previewForm.description}
+                    </p>
+                  )}
+                  <div style={{ fontSize: "12px", color: "#d93025" }}>
+                    * Indicates required question
+                  </div>
+                </div>
+
+                <div style={styles.questionCard}>
+                  <label
+                    style={{
+                      display: "block",
+                      fontSize: "16px",
+                      fontWeight: "500",
+                      marginBottom: "12px",
+                    }}
+                  >
+                    Your Name
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Enter your full name"
+                    value={respondentName}
+                    onChange={(e) => setRespondentName(e.target.value)}
+                    style={{ ...styles.inputBox, width: "60%" }}
+                  />
+                </div>
+
+                {normalizeQuestions(previewForm?.questions).map((q, idx) => {
+                  const qId = String(q.id ?? idx + 1);
+                  const qTitle = q.questionText || q.label;
+                  const opts = Array.isArray(q.options) ? q.options : [];
+
+                  return (
+                    <div key={qId} style={styles.questionCard}>
+                      <label
+                        style={{
+                          display: "block",
+                          fontSize: "16px",
+                          fontWeight: "500",
+                          marginBottom: "14px",
+                        }}
+                      >
+                        {qTitle} {q.required && <span style={{ color: "#d93025" }}>*</span>}
+                      </label>
+
+                      {q.type === "Short Answer" && (
+                        <input
+                          type="text"
+                          placeholder="Your answer"
+                          value={answers[qId] || ""}
+                          onChange={(e) => handleAnswerChange(qId, e.target.value)}
+                          style={{ ...styles.inputBox, width: "60%" }}
+                          required={q.required}
+                        />
+                      )}
+
+                      {q.type === "Paragraph" && (
+                        <textarea
+                          rows={3}
+                          placeholder="Your answer"
+                          value={answers[qId] || ""}
+                          onChange={(e) => handleAnswerChange(qId, e.target.value)}
+                          style={{ ...styles.inputBox, width: "90%", resize: "vertical" }}
+                          required={q.required}
+                        />
+                      )}
+
+                      {q.type === "Multiple Choice" && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                          {opts.map((opt, oIdx) => (
+                            <label
+                              key={oIdx}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "10px",
+                                cursor: "pointer",
+                                fontSize: "14px",
+                              }}
+                            >
+                              <input
+                                type="radio"
+                                name={qId}
+                                value={opt}
+                                checked={answers[qId] === opt}
+                                onChange={() => handleAnswerChange(qId, opt)}
+                                style={{ accentColor: "#673ab7", width: "16px", height: "16px" }}
+                                required={q.required}
+                              />
+                              {opt}
+                            </label>
+                          ))}
+                        </div>
+                      )}
+
+                      {q.type === "Checkboxes" && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                          {opts.map((opt, oIdx) => {
+                            const checked =
+                              Array.isArray(answers[qId]) && answers[qId].includes(opt);
+                            return (
+                              <label
+                                key={oIdx}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "10px",
+                                  cursor: "pointer",
+                                  fontSize: "14px",
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  value={opt}
+                                  checked={checked}
+                                  onChange={() => handleAnswerChange(qId, opt, true)}
+                                  style={{ accentColor: "#673ab7", width: "16px", height: "16px" }}
+                                />
+                                {opt}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {q.type === "Dropdown" && (
+                        <select
+                          value={answers[qId] || ""}
+                          onChange={(e) => handleAnswerChange(qId, e.target.value)}
+                          style={styles.selectBox}
+                          required={q.required}
+                        >
+                          <option value="">Choose an option</option>
+                          {opts.map((opt, oIdx) => (
+                            <option key={oIdx} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    paddingBottom: "40px",
+                  }}
+                >
+                  <button type="submit" style={styles.primaryBtn}>
+                    Submit
+                  </button>
+                  <button
+                    type="button"
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "#673ab7",
+                      fontWeight: "500",
+                      cursor: "pointer",
+                    }}
+                    onClick={() => {
+                      setAnswers({});
+                      setRespondentName("");
+                    }}
+                  >
+                    Clear form
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* ==============================================================
+            VIEW 4: FORM RESPONSES TABLE
+        ============================================================== */}
+        {!loading && activeView === "responses" && (
+          <div>
+            <div style={styles.topHeader}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  <h1 style={styles.pageTitle}>{responsesFormTitle}</h1>
+                  <span style={styles.badge}>{responsesData.length} Total Responses</span>
+                </div>
+                <p style={styles.pageSubtitle}>
+                  Form ID: #{selectedFormId} · Individual question-wise submissions
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                <button
+                  style={styles.whatsappBtn}
+                  onClick={() => handleShareWhatsApp(selectedFormId, responsesFormTitle)}
+                >
+                  WhatsApp Share
+                </button>
+                <button
+                  style={styles.secondaryBtn}
+                  onClick={() => handleOpenPreview(selectedFormId)}
+                >
+                  Open Form Preview
+                </button>
+                <button
+                  style={styles.primaryBtn}
+                  onClick={() => {
+                    setActiveView("dashboard");
+                    fetchForms();
+                  }}
+                >
+                  Back to Dashboard
+                </button>
+              </div>
+            </div>
+
+            {responsesData.length === 0 ? (
+              <div
+                style={{
+                  backgroundColor: "#ffffff",
+                  borderRadius: "10px",
+                  padding: "48px",
+                  textAlign: "center",
+                  border: "1px solid #dadce0",
+                }}
+              >
+                <h3 style={{ margin: "0 0 8px 0" }}>0 responses yet</h3>
+                <p style={{ color: "#5f6368", fontSize: "14px", marginBottom: "16px" }}>
+                  Share the public form link to start collecting responses.
+                </p>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "center",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <button
+                    style={styles.whatsappBtn}
+                    onClick={() => handleShareWhatsApp(selectedFormId, responsesFormTitle)}
+                  >
+                    Share on WhatsApp
+                  </button>
+                  <button
+                    style={styles.secondaryBtn}
+                    onClick={() => handleCopyShareLink(selectedFormId)}
+                  >
+                    Copy Shareable Link
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={styles.tableWrapper}>
+                <table style={styles.table}>
+                  <thead>
+                    <tr>
+                      <th style={styles.th}>ID</th>
+                      <th style={styles.th}>Respondent Name</th>
+                      <th style={styles.th}>Submission Date</th>
+                      {responsesQuestions.map((q, idx) => (
+                        <th key={q.id ?? idx} style={styles.th}>
+                          {q.questionText || q.label || `Question ${idx + 1}`}
+                        </th>
+                      ))}
+                      <th style={styles.th}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {responsesData.map((resp, rIdx) => {
+                      const rId = getResponseId(resp);
+                      const subDate = resp?.submitted_at || resp?.created_at || resp?.createdAt;
+                      return (
+                        <tr key={rId ?? `resp_row_${rIdx}`}>
+                          <td style={styles.td}>{rId ?? rIdx + 1}</td>
+                          <td style={{ ...styles.td, fontWeight: "500" }}>
+                            {resp?.respondent_name || resp?.respondentName || "Anonymous"}
+                          </td>
+                          <td style={{ ...styles.td, whiteSpace: "nowrap", color: "#5f6368" }}>
+                            {subDate ? new Date(subDate).toLocaleString() : "N/A"}
+                          </td>
+                          {responsesQuestions.map((q, qIdx) => (
+                            <td key={q.id ?? qIdx} style={styles.td}>
+                              {getAnswerDisplay(resp, q, qIdx)}
+                            </td>
+                          ))}
+                          <td style={styles.td}>
+                            <button
+                              style={styles.dangerBtn}
+                              onClick={() => handleDeleteResponseClick(resp)}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* CONFIRMATION DIALOG MODAL */}
+      {confirmModal.show && (
+        <div style={styles.modalOverlay}>
+          <div style={styles.modalBox}>
+            <h3 style={{ margin: "0 0 10px 0", fontSize: "18px", color: "#202124" }}>
+              {confirmModal.title}
+            </h3>
+            <p
+              style={{
+                margin: "0 0 22px 0",
+                fontSize: "14px",
+                color: "#5f6368",
+                lineHeight: "1.5",
+              }}
+            >
+              {confirmModal.message}
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+              <button
+                style={styles.secondaryBtn}
+                onClick={() =>
+                  setConfirmModal({ show: false, title: "", message: "", onConfirm: null })
+                }
+              >
+                Cancel
+              </button>
+              <button
+                style={{
+                  ...styles.primaryBtn,
+                  backgroundColor: "#d93025",
+                  boxShadow: "none",
+                }}
+                onClick={confirmModal.onConfirm}
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TOAST NOTIFICATION */}
+      {toast.show && <div style={styles.toast}>{toast.message}</div>}
+    </div>
+  );
+};
+
+export default AdminForms;

@@ -99,7 +99,7 @@ const AdminDashboard = () => {
     { title: "View Attendance", path: "attendance-view", icon: <FaChartBar />, color: "#8b5cf6", category: "Reports" },
     { title: "Suspend Students", path: "upload-homework", icon: <FaUpload />, color: "#ef4444", category: "Academic" },
     { title: "Add Marks", path: "add-marks", icon: <FaStar />, color: "#ec4899", category: "Exams" },
-    { title: "Reports", path: "reports", icon: <FaChartBar />, color: "#475569", category: "Reports" },
+    { title: "Manage Forms", path: "admin-forms", icon: <FaChartBar />, color: "#475569", category: "Reports" },
     { title: "Add Teacher", path: "add-teacher", icon: <FaUserGraduate />, color: "#0ea5e9", category: "Management" },
     { title: "Assign Classes", path: "assign-classes", icon: <FaChalkboardTeacher />, color: "#0ea5e9", category: "Management" },
     { title: "Results", path: "results", icon: <FaChartBar />, color: "#475569", category: "Reports" },
