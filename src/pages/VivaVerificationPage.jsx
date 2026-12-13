@@ -10,13 +10,16 @@ const resolveStudentData = (propUser) => {
     const u = propUser.user || propUser;
     return {
       id: u.id ?? u.studentId ?? u.student_id ?? u.userId ?? "",
-      name: u.name ?? u.fullName ?? u.studentName ?? ""
+      name: u.name ?? u.fullName ?? u.studentName ?? "",
     };
   }
 
   const keys = [
-    "user", "currentUser", "studentUser",
-    "authUser", "loggedInUser"
+    "user",
+    "currentUser",
+    "studentUser",
+    "authUser",
+    "loggedInUser",
   ];
 
   for (const key of keys) {
@@ -29,13 +32,12 @@ const resolveStudentData = (propUser) => {
       const parsed = JSON.parse(raw);
       const obj = parsed?.user || parsed;
       const id =
-        obj?.id ?? obj?.studentId ??
-        obj?.student_id ?? obj?.userId;
+        obj?.id ?? obj?.studentId ?? obj?.student_id ?? obj?.userId;
 
       if (id) {
         return {
           id,
-          name: obj?.name ?? obj?.fullName ?? obj?.studentName ?? ""
+          name: obj?.name ?? obj?.fullName ?? obj?.studentName ?? "",
         };
       }
     } catch {
@@ -53,15 +55,148 @@ const formatSecondsToClock = (totalSeconds) => {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 };
 
+const RESPONSIVE_STYLES = `
+  .vvp-shell {
+    width: 100%;
+    min-height: 100dvh;
+    box-sizing: border-box;
+    padding: 20px;
+    background: linear-gradient(145deg, #eef2ff 0%, #f8fafc 48%, #e0e7ff 100%);
+    color: #0f172a;
+    font-family: Inter, Segoe UI, system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+  .vvp-container {
+    width: 100%;
+    max-width: 1180px;
+    margin: 0 auto;
+    box-sizing: border-box;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid #e2e8f0;
+    border-radius: 22px;
+    padding: 22px;
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.08);
+  }
+  .vvp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding-bottom: 16px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .vvp-progress {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 16px 0 20px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+  }
+  .vvp-step {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748b;
+  }
+  .vvp-step-active {
+    color: #1d4ed8;
+    font-weight: 700;
+  }
+  .vvp-step-done {
+    color: #15803d;
+    font-weight: 700;
+  }
+  .vvp-step-line {
+    flex: 1;
+    height: 2px;
+    min-width: 18px;
+    background: #cbd5e1;
+  }
+  .vvp-grid {
+    display: grid;
+    grid-template-columns: minmax(290px, 420px) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .vvp-col {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .vvp-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 18px;
+    box-sizing: border-box;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+  }
+  .vvp-student-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 16px;
+    box-sizing: border-box;
+  }
+  .vvp-check-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid #f1f5f9;
+  }
+  @media (max-width: 860px) {
+    .vvp-shell {
+      padding: 0;
+      min-height: 100dvh;
+      background: #f8fafc;
+    }
+    .vvp-container {
+      min-height: 100dvh;
+      border-radius: 0;
+      border: none;
+      padding: 14px 12px 28px;
+      box-shadow: none;
+      background: #f8fafc;
+    }
+    .vvp-grid {
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+    .vvp-progress {
+      padding: 10px 12px;
+      gap: 6px;
+    }
+    .vvp-step small {
+      font-size: 11px;
+    }
+    .vvp-card,
+    .vvp-student-card {
+      padding: 14px;
+      border-radius: 14px;
+    }
+  }
+`;
+
 export default function VivaVerificationPage({ user, onVerified }) {
   const navigate = useNavigate();
   const otpInputRef = useRef(null);
   const hasSpokenInitialRef = useRef(false);
 
-  const stored = useMemo(
-    () => resolveStudentData(user),
-    [user]
-  );
+  const stored = useMemo(() => resolveStudentData(user), [user]);
 
   const [studentId, setStudentId] = useState(stored.id);
   const [otp, setOtp] = useState("");
@@ -86,19 +221,20 @@ export default function VivaVerificationPage({ user, onVerified }) {
   const [popup, setPopup] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
 
-  const [isOnline, setIsOnline] = useState(
-    () => navigator.onLine
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine
   );
 
   const [cameraStatus, setCameraStatus] = useState("not-checked");
   const [cameraLoading, setCameraLoading] = useState(false);
   const [botSpeaking, setBotSpeaking] = useState(false);
   const [voiceReady, setVoiceReady] = useState(false);
-  const [tilt, setTilt] = useState({ x: 0, y: 0 });
 
-  // --------------------------------
-  // CONTEXT-AWARE SMARTBOT MESSAGE
-  // --------------------------------
+  useEffect(() => {
+    if (stored.id && !studentId) {
+      setStudentId(stored.id);
+    }
+  }, [stored.id, studentId]);
 
   const studentLabel = stored.name?.trim() || "Student";
 
@@ -107,30 +243,30 @@ export default function VivaVerificationPage({ user, onVerified }) {
       return (
         `Hello ${studentLabel}. Welcome back to Smart Students Classes. ` +
         `Your identity verification is already complete. ` +
-        `You do not need to request or enter another verification code. ` +
         `Please check that your internet connection and camera are ready, and click Continue to AI Interview whenever you are set.`
       );
     }
 
     if (otpSent) {
       return (
-        `Hello ${studentLabel}. I have already sent a six-digit verification code to ${
+        `Hello ${studentLabel}. I have sent a six-digit verification code to ${
           maskedEmail || "your registered email address"
         }. ` +
-        `The code is valid for five minutes. Please enter the code below to verify your identity.`
+        `The code stays valid for five minutes. Please enter it below to verify your identity.`
       );
     }
 
     return (
       `Hello ${studentLabel}. Welcome to Smart Students Classes. ` +
       `I am SmartBot, your examination assistant. ` +
-      `Before we begin your AI Interview, let's verify your identity using a six-digit code sent to your registered email. ` +
-      `Once sent, the code stays valid for five minutes. Please also check your internet and camera readiness.`
+      `Before we begin your AI Interview, please verify your identity using a six-digit code sent to your registered email, and check your internet and camera readiness.`
     );
   }, [isVerified, otpSent, maskedEmail, studentLabel]);
 
   const pickPreferredVoice = useCallback(() => {
-    if (!("speechSynthesis" in window)) return null;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return null;
+    }
     const voices = window.speechSynthesis.getVoices() || [];
     if (!voices.length) return null;
 
@@ -147,19 +283,24 @@ export default function VivaVerificationPage({ user, onVerified }) {
   }, []);
 
   useEffect(() => {
-    if (!("speechSynthesis" in window)) return;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
     const handleVoicesChanged = () => setVoiceReady(true);
     if (window.speechSynthesis.getVoices().length > 0) {
       setVoiceReady(true);
     }
     window.speechSynthesis.addEventListener("voiceschanged", handleVoicesChanged);
     return () => {
-      window.speechSynthesis.removeEventListener("voiceschanged", handleVoicesChanged);
+      window.speechSynthesis.removeEventListener(
+        "voiceschanged",
+        handleVoicesChanged
+      );
     };
   }, []);
 
   const stopBot = useCallback(() => {
-    if ("speechSynthesis" in window) {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
     setBotSpeaking(false);
@@ -167,7 +308,7 @@ export default function VivaVerificationPage({ user, onVerified }) {
 
   const speakBot = useCallback(
     (message = botMessage) => {
-      if (!("speechSynthesis" in window)) {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
         setErrorMsg("Voice support is not available in this browser.");
         return;
       }
@@ -196,7 +337,9 @@ export default function VivaVerificationPage({ user, onVerified }) {
       utterance.onerror = (e) => {
         setBotSpeaking(false);
         if (e?.error && e.error !== "interrupted" && e.error !== "canceled") {
-          setErrorMsg("Unable to play SmartBot voice. Please click Hear SmartBot again.");
+          setErrorMsg(
+            "Unable to play SmartBot voice. Please click Hear SmartBot again."
+          );
         }
       };
 
@@ -205,7 +348,6 @@ export default function VivaVerificationPage({ user, onVerified }) {
     [botMessage, pickPreferredVoice, voiceReady]
   );
 
-  // Speak once logically when entering the page
   useEffect(() => {
     if (hasSpokenInitialRef.current) return;
     hasSpokenInitialRef.current = true;
@@ -214,9 +356,7 @@ export default function VivaVerificationPage({ user, onVerified }) {
       speakBot(botMessage);
     }, 550);
 
-    return () => {
-      clearTimeout(timer);
-    };
+    return () => clearTimeout(timer);
   }, [botMessage, speakBot]);
 
   useEffect(() => {
@@ -224,10 +364,6 @@ export default function VivaVerificationPage({ user, onVerified }) {
       stopBot();
     };
   }, [stopBot]);
-
-  // --------------------------------
-  // POPUP KEYBOARD CLOSE (ESC)
-  // --------------------------------
 
   useEffect(() => {
     if (!popup) return;
@@ -239,10 +375,6 @@ export default function VivaVerificationPage({ user, onVerified }) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [popup]);
-
-  // --------------------------------
-  // INTERNET STATUS
-  // --------------------------------
 
   useEffect(() => {
     const online = () => {
@@ -262,10 +394,6 @@ export default function VivaVerificationPage({ user, onVerified }) {
     };
   }, []);
 
-  // --------------------------------
-  // RESEND COOLDOWN TIMER
-  // --------------------------------
-
   useEffect(() => {
     if (resendTimer <= 0 || isVerified) return;
 
@@ -275,10 +403,6 @@ export default function VivaVerificationPage({ user, onVerified }) {
 
     return () => clearTimeout(timer);
   }, [resendTimer, isVerified]);
-
-  // --------------------------------
-  // OTP VALIDITY COUNTDOWN TIMER (5 MIN)
-  // --------------------------------
 
   useEffect(() => {
     if (!otpSent || isVerified || otpExpiryTimer <= 0) return;
@@ -298,29 +422,6 @@ export default function VivaVerificationPage({ user, onVerified }) {
     return () => clearTimeout(timer);
   }, [otpSent, isVerified, otpExpiryTimer]);
 
-  // --------------------------------
-  // SUBTLE 3D PARALLAX HANDLER
-  // --------------------------------
-
-  const handleMouseMove = (e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const normX = (e.clientX - rect.left) / rect.width - 0.5;
-    const normY = (e.clientY - rect.top) / rect.height - 0.5;
-    setTilt({
-      x: Number((-normY * 3.5).toFixed(2)),
-      y: Number((normX * 4.5).toFixed(2))
-    });
-  };
-
-  const handleMouseLeave = () => {
-    setTilt({ x: 0, y: 0 });
-  };
-
-  // --------------------------------
-  // CAMERA CHECK
-  // --------------------------------
-
   const checkCamera = async () => {
     setCameraLoading(true);
     setCameraStatus("checking");
@@ -333,11 +434,10 @@ export default function VivaVerificationPage({ user, onVerified }) {
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: true,
-        audio: false
+        audio: false,
       });
 
       stream.getTracks().forEach((track) => track.stop());
-
       setCameraStatus("ready");
     } catch (error) {
       console.error("Camera check:", error);
@@ -346,10 +446,6 @@ export default function VivaVerificationPage({ user, onVerified }) {
       setCameraLoading(false);
     }
   };
-
-  // --------------------------------
-  // SEND OTP (ONLY WHEN NOT VERIFIED)
-  // --------------------------------
 
   const handleSendOtp = async (e) => {
     e.preventDefault();
@@ -373,13 +469,10 @@ export default function VivaVerificationPage({ user, onVerified }) {
     setSending(true);
 
     try {
-      const res = await api.post(
-        "/api/interview/email-verification",
-        {
-          studentId: cleanId,
-          action: "send"
-        }
-      );
+      const res = await api.post("/api/interview/email-verification", {
+        studentId: cleanId,
+        action: "send",
+      });
 
       if (!res.data?.success) {
         throw new Error(
@@ -402,7 +495,9 @@ export default function VivaVerificationPage({ user, onVerified }) {
       setPopup({
         type: "success",
         title: "Verification Code Sent!",
-        message: `A 6-digit verification code has been sent to ${recipientEmail}. Check your inbox or spam folder and enter it within ${formatSecondsToClock(validitySec)} (5 minutes).`,
+        message: `A 6-digit verification code has been sent to ${recipientEmail}. Enter it within ${formatSecondsToClock(
+          validitySec
+        )} (5 minutes).`,
         actionLabel: "Enter Verification Code",
         onAction: () => {
           setPopup(null);
@@ -410,29 +505,24 @@ export default function VivaVerificationPage({ user, onVerified }) {
             otpInputRef.current?.focus() ||
               document.getElementById("viva-otp-input")?.focus();
           }, 120);
-        }
+        },
       });
 
       speakBot(
-        `I have sent the six-digit verification code to ${recipientEmail}. ` +
-        `Please enter it within five minutes.`
+        `I have sent the six-digit verification code to ${recipientEmail}. Please enter it within five minutes.`
       );
     } catch (error) {
       console.error("Send OTP:", error);
 
       setErrorMsg(
         error.response?.data?.message ||
-        error.message ||
-        "Could not send verification code."
+          error.message ||
+          "Could not send verification code."
       );
     } finally {
       setSending(false);
     }
   };
-
-  // --------------------------------
-  // VERIFY OTP
-  // --------------------------------
 
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
@@ -464,14 +554,11 @@ export default function VivaVerificationPage({ user, onVerified }) {
     setVerifying(true);
 
     try {
-      const res = await api.post(
-        "/api/interview/email-verification",
-        {
-          studentId: cleanId,
-          otp: cleanOtp,
-          action: "verify"
-        }
-      );
+      const res = await api.post("/api/interview/email-verification", {
+        studentId: cleanId,
+        otp: cleanOtp,
+        action: "verify",
+      });
 
       if (!res.data?.success || !res.data?.verified) {
         throw new Error(
@@ -485,17 +572,14 @@ export default function VivaVerificationPage({ user, onVerified }) {
       setResendTimer(0);
 
       sessionStorage.setItem("viva_verified", "true");
-      sessionStorage.setItem(
-        "viva_verified_student_id",
-        cleanId
-      );
+      sessionStorage.setItem("viva_verified_student_id", cleanId);
       if (maskedEmail) {
         sessionStorage.setItem("viva_verified_email", maskedEmail);
       }
 
       onVerified?.({
         studentId: cleanId,
-        email: maskedEmail
+        email: maskedEmail,
       });
 
       setPopup({
@@ -507,11 +591,8 @@ export default function VivaVerificationPage({ user, onVerified }) {
         onAction: () => {
           setPopup(null);
           stopBot();
-          navigate(
-            "/student/interview-english-practice",
-            { replace: true }
-          );
-        }
+          navigate("/student/interview-english-practice", { replace: true });
+        },
       });
 
       speakBot(
@@ -522,8 +603,8 @@ export default function VivaVerificationPage({ user, onVerified }) {
 
       setErrorMsg(
         error.response?.data?.message ||
-        error.message ||
-        "Verification failed. Please check the code and try again."
+          error.message ||
+          "Verification failed. Please check the code and try again."
       );
     } finally {
       setVerifying(false);
@@ -537,21 +618,10 @@ export default function VivaVerificationPage({ user, onVerified }) {
 
   const isOtpExpired = otpSent && !isVerified && otpExpiryTimer <= 0;
 
-  // --------------------------------
-  // UI
-  // --------------------------------
-
   return (
-    <div
-      style={styles.screen}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-    >
-      {/* 3D AMBIENT DEPTH ORBS */}
-      <div style={styles.orbTopRight} aria-hidden="true" />
-      <div style={styles.orbBottomLeft} aria-hidden="true" />
+    <div className="vvp-shell">
+      <style>{RESPONSIVE_STYLES}</style>
 
-      {/* POPUP MODAL */}
       {popup && (
         <div
           style={styles.overlay}
@@ -560,10 +630,7 @@ export default function VivaVerificationPage({ user, onVerified }) {
           aria-labelledby="viva-popup-title"
           onClick={() => setPopup(null)}
         >
-          <div
-            style={styles.popup}
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div style={styles.popup} onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               aria-label="Close popup"
@@ -577,7 +644,7 @@ export default function VivaVerificationPage({ user, onVerified }) {
               style={{
                 ...styles.popupIcon,
                 background: popup.type === "success" ? "#dcfce7" : "#fef2f2",
-                color: popup.type === "success" ? "#15803d" : "#dc2626"
+                color: popup.type === "success" ? "#15803d" : "#dc2626",
               }}
             >
               {popup.type === "success" ? "✓" : "!"}
@@ -587,9 +654,7 @@ export default function VivaVerificationPage({ user, onVerified }) {
               {popup.title}
             </h2>
 
-            <p style={styles.popupText}>
-              {popup.message}
-            </p>
+            <p style={styles.popupText}>{popup.message}</p>
 
             <button
               type="button"
@@ -602,1083 +667,783 @@ export default function VivaVerificationPage({ user, onVerified }) {
         </div>
       )}
 
-      {/* FULL-SCREEN 3D STAGE */}
-      <div style={styles.perspectiveStage}>
-        <div
-          style={{
-            ...styles.main3D,
-            transform: `rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)`
-          }}
-        >
-          {/* TOP BAR */}
-          <div style={styles.header}>
-            <div style={styles.logo3D}>SS</div>
-
-            <div style={{ flex: 1, minWidth: 0 }}>
+      <div className="vvp-container">
+        <div className="vvp-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <div style={styles.logoBadge}>SS</div>
+            <div style={{ minWidth: 0 }}>
               <h2 style={styles.brand}>
                 Smart Students Classes • AI Viva Portal
               </h2>
               <p style={styles.brandSub}>
-                Full-Screen Examination & Identity Readiness Workspace
+                Identity Verification & Readiness Check
               </p>
             </div>
-
-            <div
-              style={{
-                ...styles.topBadge,
-                background: isVerified ? "#dcfce7" : "#dbeafe",
-                color: isVerified ? "#15803d" : "#1d4ed8"
-              }}
-            >
-              {isVerified ? "✓ Verified" : "Step 1 of 3"}
-            </div>
           </div>
 
-          {/* STEP PROGRESS */}
-          <div style={styles.progress}>
-            <div style={isVerified ? styles.stepDone : styles.stepActive}>
-              <span style={styles.stepCircle}>{isVerified ? "✓" : "1"}</span>
-              <small>Identity Verification</small>
-            </div>
+          <div
+            style={{
+              ...styles.topBadge,
+              background: isVerified ? "#dcfce7" : "#dbeafe",
+              color: isVerified ? "#15803d" : "#1d4ed8",
+            }}
+          >
+            {isVerified ? "✓ Verified" : "Step 1 of 3"}
+          </div>
+        </div>
 
-            <div
-              style={{
-                ...styles.progressLine,
-                background: isVerified ? "#16a34a" : "#cbd5e1"
-              }}
-            />
-
-            <div style={isVerified ? styles.stepActive : styles.step}>
-              <span style={styles.stepCircle}>2</span>
-              <small>AI Interview</small>
-            </div>
-
-            <div style={styles.progressLine} />
-
-            <div style={styles.step}>
-              <span style={styles.stepCircle}>3</span>
-              <small>Completion</small>
-            </div>
+        <div className="vvp-progress">
+          <div
+            className={`vvp-step ${
+              isVerified ? "vvp-step-done" : "vvp-step-active"
+            }`}
+          >
+            <span style={styles.stepCircle}>{isVerified ? "✓" : "1"}</span>
+            <small>Identity Check</small>
           </div>
 
-          {/* FULL-WIDTH 2-COLUMN 3D GRID */}
-          <div style={styles.grid}>
-            {/* LEFT COLUMN: SMARTBOT + STUDENT CARD */}
-            <div style={styles.leftColumn}>
-              {/* SMARTBOT 3D CARD */}
-              <div style={styles.botCard3D}>
-                <div style={styles.botTop}>
-                  <div style={styles.botAvatar3D}>🤖</div>
+          <div
+            className="vvp-step-line"
+            style={{ background: isVerified ? "#16a34a" : "#cbd5e1" }}
+          />
 
-                  <div style={{ flex: 1 }}>
-                    <h3 style={styles.botName}>SmartBot</h3>
-                    <p style={styles.botStatus}>
-                      <span
-                        style={{
-                          ...styles.onlineDot,
-                          background: botSpeaking ? "#2563eb" : "#16a34a"
-                        }}
-                      />
-                      {botSpeaking
-                        ? "Speaking logically..."
-                        : isVerified
-                        ? "Verification Complete • Ready for Viva"
-                        : "Examination Assistant"}
-                    </p>
-                  </div>
+          <div className={`vvp-step ${isVerified ? "vvp-step-active" : ""}`}>
+            <span style={styles.stepCircle}>2</span>
+            <small>AI Interview</small>
+          </div>
 
-                  <span style={styles.botTag}>3D VOICE AI</span>
-                </div>
+          <div className="vvp-step-line" />
 
-                <div style={styles.botMessage}>
-                  <p style={styles.botGreeting}>
-                    Hello <strong>{studentLabel}</strong>,
-                  </p>
-                  <p style={styles.botBodyText}>{botMessage}</p>
-                </div>
+          <div className="vvp-step">
+            <span style={styles.stepCircle}>3</span>
+            <small>Completion</small>
+          </div>
+        </div>
 
-                <div style={styles.voiceActions}>
-                  <button
-                    type="button"
-                    onClick={() => speakBot(botMessage)}
-                    style={styles.voiceButton}
-                  >
-                    {botSpeaking ? "🔊 Replay SmartBot" : "🔊 Hear SmartBot"}
-                  </button>
-
-                  {botSpeaking && (
-                    <button
-                      type="button"
-                      onClick={stopBot}
-                      style={styles.stopVoiceButton}
-                    >
-                      ⏹ Stop Voice
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* STUDENT PROFILE 3D CARD */}
-              <div style={styles.studentCard3D}>
-                <div style={styles.studentIcon3D}>👨‍🎓</div>
+        <div className="vvp-grid">
+          <div className="vvp-col">
+            <div className="vvp-card">
+              <div style={styles.botTop}>
+                <div style={styles.botAvatar}>🤖</div>
 
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <small style={styles.metaLabel}>Student Name</small>
-                  <strong style={styles.metaValue}>{studentLabel}</strong>
+                  <h3 style={styles.botName}>SmartBot</h3>
+                  <p style={styles.botStatus}>
+                    <span
+                      style={{
+                        ...styles.onlineDot,
+                        background: botSpeaking ? "#2563eb" : "#16a34a",
+                      }}
+                    />
+                    {botSpeaking
+                      ? "Speaking..."
+                      : isVerified
+                      ? "Verified • Ready"
+                      : "Examination Assistant"}
+                  </p>
                 </div>
 
-                <div style={styles.idBox}>
-                  <small style={styles.metaLabel}>Student ID</small>
-                  <strong style={styles.metaValue}>
-                    {studentId || "Not available"}
-                  </strong>
-                </div>
+                <span style={styles.botTag}>VOICE AI</span>
+              </div>
+
+              <div style={styles.botMessage}>
+                <p style={styles.botGreeting}>
+                  Hello <strong>{studentLabel}</strong>,
+                </p>
+                <p style={styles.botBodyText}>{botMessage}</p>
+              </div>
+
+              <div style={styles.voiceActions}>
+                <button
+                  type="button"
+                  onClick={() => speakBot(botMessage)}
+                  style={styles.voiceButton}
+                >
+                  {botSpeaking ? "🔊 Replay SmartBot" : "🔊 Hear SmartBot"}
+                </button>
+
+                {botSpeaking && (
+                  <button
+                    type="button"
+                    onClick={stopBot}
+                    style={styles.stopVoiceButton}
+                  >
+                    ⏹ Stop Voice
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* RIGHT COLUMN: VERIFICATION OR ALREADY VERIFIED + READINESS */}
-            <div style={styles.rightColumn}>
-              <div style={styles.section3D}>
-                {isVerified ? (
-                  <div>
-                    <div style={styles.sectionHeaderRow}>
-                      <h3 style={styles.sectionTitle}>✅ Identity Verified</h3>
-                      <span style={styles.verifiedPill}>Already Verified</span>
-                    </div>
+            <div className="vvp-student-card">
+              <div style={styles.studentIcon}>👨‍🎓</div>
 
-                    <p style={styles.description}>
-                      Your identity verification is already completed. No verification code request or OTP entry is needed.
-                    </p>
-
-                    <div style={styles.verifiedBox}>
-                      ✓ Your verification is already done. You can go straight to your AI Interview.
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={!isOnline}
-                      onClick={handleContinueToInterview}
-                      style={{
-                        ...styles.continueButton3D,
-                        opacity: isOnline ? 1 : 0.6
-                      }}
-                    >
-                      Continue to AI Interview →
-                    </button>
-                  </div>
-                ) : (
-                  <div>
-                    <div style={styles.sectionHeaderRow}>
-                      <h3 style={styles.sectionTitle}>📧 Email Verification</h3>
-
-                      {otpSent && (
-                        <span
-                          style={{
-                            ...styles.validityPill,
-                            background: isOtpExpired
-                              ? "#fee2e2"
-                              : otpExpiryTimer <= 60
-                              ? "#fef3c7"
-                              : "#eff6ff",
-                            color: isOtpExpired
-                              ? "#b91c1c"
-                              : otpExpiryTimer <= 60
-                              ? "#b45309"
-                              : "#1d4ed8"
-                          }}
-                        >
-                          {isOtpExpired
-                            ? "Code Expired"
-                            : `Valid for ${formatSecondsToClock(otpExpiryTimer)}`}
-                        </span>
-                      )}
-                    </div>
-
-                    <p style={styles.description}>
-                      Request a 6-digit verification code for your registered email. Once sent, it remains valid for <strong>5 minutes</strong>.
-                    </p>
-
-                    <form onSubmit={handleSendOtp}>
-                      {!stored.id && (
-                        <div style={{ marginBottom: 14 }}>
-                          <label style={styles.label} htmlFor="viva-student-id">
-                            Student ID
-                          </label>
-
-                          <input
-                            id="viva-student-id"
-                            value={studentId}
-                            onChange={(e) => setStudentId(e.target.value)}
-                            placeholder="Enter your Student ID"
-                            style={styles.input}
-                            required
-                          />
-                        </div>
-                      )}
-
-                      <button
-                        type="submit"
-                        disabled={sending || resendTimer > 0}
-                        style={{
-                          ...styles.sendButton3D,
-                          opacity: sending || resendTimer > 0 ? 0.65 : 1
-                        }}
-                      >
-                        {sending
-                          ? "Sending Code..."
-                          : resendTimer > 0
-                          ? `Resend Code in ${resendTimer}s`
-                          : otpSent
-                          ? "Resend Verification Code"
-                          : "Send Verification Code"}
-                      </button>
-                    </form>
-
-                    {otpSent && (
-                      <div style={styles.otpSection}>
-                        <div style={styles.emailNotice}>
-                          <span style={{ fontSize: 18 }}>✉️</span>
-                          <div style={{ flex: 1 }}>
-                            <strong>Check your inbox or spam folder</strong>
-                            <p style={styles.emailNoticeSub}>
-                              Code sent to{" "}
-                              <strong>{maskedEmail || "your registered email"}</strong>.
-                            </p>
-                          </div>
-                        </div>
-
-                        <form onSubmit={handleVerifyOtp}>
-                          <label style={styles.label} htmlFor="viva-otp-input">
-                            Enter 6-Digit Verification Code
-                          </label>
-
-                          <input
-                            ref={otpInputRef}
-                            id="viva-otp-input"
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            maxLength={6}
-                            disabled={isOtpExpired || verifying}
-                            value={otp}
-                            onChange={(e) =>
-                              setOtp(e.target.value.replace(/\D/g, ""))
-                            }
-                            placeholder="000000"
-                            style={{
-                              ...styles.otpInput,
-                              background: isOtpExpired ? "#f8fafc" : "#ffffff",
-                              borderColor: isOtpExpired ? "#fca5a5" : "#93c5fd"
-                            }}
-                            required
-                          />
-
-                          <div style={styles.otpMetaRow}>
-                            <span style={styles.otpHint}>
-                              6-digit numeric code only
-                            </span>
-                            <span
-                              style={{
-                                ...styles.otpTimerText,
-                                color: isOtpExpired
-                                  ? "#dc2626"
-                                  : otpExpiryTimer <= 60
-                                  ? "#d97706"
-                                  : "#1e40af"
-                              }}
-                            >
-                              {isOtpExpired
-                                ? "Expired (00:00)"
-                                : `Expires in ${formatSecondsToClock(otpExpiryTimer)}`}
-                            </span>
-                          </div>
-
-                          <button
-                            type="submit"
-                            disabled={verifying || otp.length !== 6 || isOtpExpired}
-                            style={{
-                              ...styles.verifyButton3D,
-                              opacity:
-                                verifying || otp.length !== 6 || isOtpExpired
-                                  ? 0.6
-                                  : 1
-                            }}
-                          >
-                            {verifying
-                              ? "Verifying..."
-                              : isOtpExpired
-                              ? "Code Expired — Resend Above"
-                              : "Verify Identity →"}
-                          </button>
-                        </form>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {errorMsg && (
-                  <div style={styles.errorBox} role="alert">
-                    ⚠️ {errorMsg}
-                  </div>
-                )}
+              <div style={{ flex: 1, minWidth: 120 }}>
+                <small style={styles.metaLabel}>Student Name</small>
+                <strong style={styles.metaValue}>{studentLabel}</strong>
               </div>
 
-              {/* READINESS CHECK CARD */}
-              <div style={styles.section3D}>
-                <h3 style={styles.sectionTitle}>🖥️ Examination Readiness Check</h3>
-
-                <p style={styles.description}>
-                  Verify your internet connection and camera before entering the AI Interview.
-                </p>
-
-                <div style={styles.checkRow}>
-                  <div>
-                    <strong style={styles.checkTitle}>🌐 Internet Connection</strong>
-                    <small style={styles.checkSub}>Network connectivity status</small>
-                  </div>
-
-                  <span
-                    style={{
-                      ...styles.status,
-                      background: isOnline ? "#dcfce7" : "#fee2e2",
-                      color: isOnline ? "#15803d" : "#dc2626"
-                    }}
-                  >
-                    {isOnline ? "Online ✓" : "Offline"}
-                  </span>
-                </div>
-
-                <div style={{ ...styles.checkRow, borderBottom: "none" }}>
-                  <div>
-                    <strong style={styles.checkTitle}>📷 Camera Availability</strong>
-                    <small style={styles.checkSub}>Camera permission and availability</small>
-                  </div>
-
-                  <span
-                    style={{
-                      ...styles.status,
-                      background:
-                        cameraStatus === "ready"
-                          ? "#dcfce7"
-                          : cameraStatus === "error"
-                          ? "#fee2e2"
-                          : "#f1f5f9",
-                      color:
-                        cameraStatus === "ready"
-                          ? "#15803d"
-                          : cameraStatus === "error"
-                          ? "#dc2626"
-                          : "#475569"
-                    }}
-                  >
-                    {cameraStatus === "ready"
-                      ? "Ready ✓"
-                      : cameraStatus === "error"
-                      ? "Check Failed"
-                      : cameraStatus === "checking"
-                      ? "Checking..."
-                      : "Not Checked"}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={checkCamera}
-                  disabled={cameraLoading}
-                  style={styles.cameraButton3D}
-                >
-                  {cameraLoading ? "Checking Camera..." : "Test Camera"}
-                </button>
-
-                <p style={styles.cameraHint}>
-                  Camera testing is optional here, though your AI Interview may request camera access.
-                </p>
+              <div style={styles.idBox}>
+                <small style={styles.metaLabel}>Student ID</small>
+                <strong style={styles.metaValue}>
+                  {studentId || "Not available"}
+                </strong>
               </div>
             </div>
           </div>
 
-          <p style={styles.footer}>
-            Secure Student Verification • Smart Students Classes • Academic Session 2026–27
-          </p>
+          <div className="vvp-col">
+            <div className="vvp-card">
+              {isVerified ? (
+                <div>
+                  <div style={styles.sectionHeaderRow}>
+                    <h3 style={styles.sectionTitle}>✅ Identity Verified</h3>
+                    <span style={styles.verifiedPill}>Verified</span>
+                  </div>
+
+                  <p style={styles.description}>
+                    Your identity verification is already complete. You can move
+                    directly to your AI Interview.
+                  </p>
+
+                  <div style={styles.verifiedBox}>
+                    ✓ Identity verified. Ready to start AI Interview.
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!isOnline}
+                    onClick={handleContinueToInterview}
+                    style={{
+                      ...styles.primaryButton,
+                      background: "#059669",
+                      opacity: isOnline ? 1 : 0.6,
+                    }}
+                  >
+                    Continue to AI Interview →
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <div style={styles.sectionHeaderRow}>
+                    <h3 style={styles.sectionTitle}>📧 Email Verification</h3>
+
+                    {otpSent && (
+                      <span
+                        style={{
+                          ...styles.validityPill,
+                          background: isOtpExpired
+                            ? "#fee2e2"
+                            : otpExpiryTimer <= 60
+                            ? "#fef3c7"
+                            : "#eff6ff",
+                          color: isOtpExpired
+                            ? "#b91c1c"
+                            : otpExpiryTimer <= 60
+                            ? "#b45309"
+                            : "#1d4ed8",
+                        }}
+                      >
+                        {isOtpExpired
+                          ? "Code Expired"
+                          : `Valid ${formatSecondsToClock(otpExpiryTimer)}`}
+                      </span>
+                    )}
+                  </div>
+
+                  <p style={styles.description}>
+                    Send a 6-digit verification code to your registered email. It
+                    stays valid for <strong>5 minutes</strong>.
+                  </p>
+
+                  <form onSubmit={handleSendOtp}>
+                    {!stored.id && (
+                      <div style={{ marginBottom: 14 }}>
+                        <label style={styles.label} htmlFor="viva-student-id">
+                          Student ID
+                        </label>
+
+                        <input
+                          id="viva-student-id"
+                          value={studentId}
+                          onChange={(e) => setStudentId(e.target.value)}
+                          placeholder="Enter your Student ID"
+                          style={styles.input}
+                          required
+                        />
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={sending || resendTimer > 0}
+                      style={{
+                        ...styles.primaryButton,
+                        opacity: sending || resendTimer > 0 ? 0.65 : 1,
+                      }}
+                    >
+                      {sending
+                        ? "Sending Code..."
+                        : resendTimer > 0
+                        ? `Resend Code in ${resendTimer}s`
+                        : otpSent
+                        ? "Resend Verification Code"
+                        : "Send Verification Code"}
+                    </button>
+                  </form>
+
+                  {otpSent && (
+                    <div style={styles.otpSection}>
+                      <div style={styles.emailNotice}>
+                        <span style={{ fontSize: 18 }}>✉️</span>
+                        <div style={{ flex: 1 }}>
+                          <strong>Check inbox or spam folder</strong>
+                          <p style={styles.emailNoticeSub}>
+                            Code sent to{" "}
+                            <strong>
+                              {maskedEmail || "your registered email"}
+                            </strong>
+                            .
+                          </p>
+                        </div>
+                      </div>
+
+                      <form onSubmit={handleVerifyOtp}>
+                        <label style={styles.label} htmlFor="viva-otp-input">
+                          Enter 6-Digit Verification Code
+                        </label>
+
+                        <input
+                          ref={otpInputRef}
+                          id="viva-otp-input"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          disabled={isOtpExpired || verifying}
+                          value={otp}
+                          onChange={(e) =>
+                            setOtp(e.target.value.replace(/\D/g, ""))
+                          }
+                          placeholder="000000"
+                          style={{
+                            ...styles.otpInput,
+                            background: isOtpExpired ? "#f8fafc" : "#ffffff",
+                            borderColor: isOtpExpired ? "#fca5a5" : "#93c5fd",
+                          }}
+                          required
+                        />
+
+                        <div style={styles.otpMetaRow}>
+                          <span style={styles.otpHint}>6 digits only</span>
+                          <span
+                            style={{
+                              ...styles.otpTimerText,
+                              color: isOtpExpired
+                                ? "#dc2626"
+                                : otpExpiryTimer <= 60
+                                ? "#d97706"
+                                : "#1e40af",
+                            }}
+                          >
+                            {isOtpExpired
+                              ? "Expired (00:00)"
+                              : `Expires in ${formatSecondsToClock(
+                                  otpExpiryTimer
+                                )}`}
+                          </span>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={
+                            verifying || otp.length !== 6 || isOtpExpired
+                          }
+                          style={{
+                            ...styles.primaryButton,
+                            background: "#059669",
+                            opacity:
+                              verifying || otp.length !== 6 || isOtpExpired
+                                ? 0.6
+                                : 1,
+                          }}
+                        >
+                          {verifying
+                            ? "Verifying..."
+                            : isOtpExpired
+                            ? "Code Expired — Resend Above"
+                            : "Verify Identity →"}
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {errorMsg && (
+                <div style={styles.errorBox} role="alert">
+                  ⚠️ {errorMsg}
+                </div>
+              )}
+            </div>
+
+            <div className="vvp-card">
+              <h3 style={styles.sectionTitle}>🖥️ Readiness Check</h3>
+
+              <p style={styles.description}>
+                Confirm internet connectivity and camera access before starting.
+              </p>
+
+              <div className="vvp-check-row">
+                <div>
+                  <strong style={styles.checkTitle}>🌐 Internet</strong>
+                  <small style={styles.checkSub}>Network status</small>
+                </div>
+
+                <span
+                  style={{
+                    ...styles.statusBadge,
+                    background: isOnline ? "#dcfce7" : "#fee2e2",
+                    color: isOnline ? "#15803d" : "#dc2626",
+                  }}
+                >
+                  {isOnline ? "Online ✓" : "Offline"}
+                </span>
+              </div>
+
+              <div className="vvp-check-row" style={{ borderBottom: "none" }}>
+                <div>
+                  <strong style={styles.checkTitle}>📷 Camera</strong>
+                  <small style={styles.checkSub}>Camera permission check</small>
+                </div>
+
+                <span
+                  style={{
+                    ...styles.statusBadge,
+                    background:
+                      cameraStatus === "ready"
+                        ? "#dcfce7"
+                        : cameraStatus === "error"
+                        ? "#fee2e2"
+                        : "#f1f5f9",
+                    color:
+                      cameraStatus === "ready"
+                        ? "#15803d"
+                        : cameraStatus === "error"
+                        ? "#dc2626"
+                        : "#475569",
+                  }}
+                >
+                  {cameraStatus === "ready"
+                    ? "Ready ✓"
+                    : cameraStatus === "error"
+                    ? "Check Failed"
+                    : cameraStatus === "checking"
+                    ? "Checking..."
+                    : "Not Checked"}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={checkCamera}
+                disabled={cameraLoading}
+                style={styles.secondaryButton}
+              >
+                {cameraLoading ? "Checking Camera..." : "Test Camera"}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-// --------------------------------
-// FULL-SCREEN 3D STYLES
-// --------------------------------
-
 const styles = {
-  screen: {
-    position: "relative",
-    minHeight: "100vh",
-    width: "100%",
-    boxSizing: "border-box",
-    overflowX: "hidden",
-    background:
-      "radial-gradient(circle at 15% 15%, #dbeafe 0%, #eef2ff 45%, #e2e8f0 100%)",
-    padding: "20px 24px",
-    fontFamily: "Inter, system-ui, -apple-system, sans-serif",
-    color: "#0f172a"
-  },
-
-  orbTopRight: {
-    position: "fixed",
-    top: "-120px",
-    right: "-120px",
-    width: "360px",
-    height: "360px",
-    borderRadius: "50%",
-    background: "radial-gradient(circle, rgba(37,99,235,0.22), rgba(37,99,235,0))",
-    pointerEvents: "none",
-    zIndex: 0
-  },
-
-  orbBottomLeft: {
-    position: "fixed",
-    bottom: "-140px",
-    left: "-120px",
-    width: "380px",
-    height: "380px",
-    borderRadius: "50%",
-    background: "radial-gradient(circle, rgba(16,185,129,0.18), rgba(16,185,129,0))",
-    pointerEvents: "none",
-    zIndex: 0
-  },
-
-  perspectiveStage: {
-    position: "relative",
-    zIndex: 1,
-    width: "100%",
-    minHeight: "calc(100vh - 40px)",
-    display: "flex",
-    alignItems: "stretch",
-    perspective: "1400px"
-  },
-
-  main3D: {
-    width: "100%",
-    minHeight: "100%",
-    background: "rgba(255, 255, 255, 0.92)",
-    backdropFilter: "blur(12px)",
-    borderRadius: "22px",
-    border: "1px solid rgba(255, 255, 255, 0.9)",
-    boxShadow:
-      "0 28px 70px rgba(15, 23, 42, 0.14), 0 8px 0 #cbd5e1, inset 0 1px 0 rgba(255,255,255,0.95)",
-    transition: "transform 180ms ease-out",
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "space-between",
-    overflow: "hidden"
-  },
-
-  header: {
-    display: "flex",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: "14px",
-    padding: "20px 28px",
-    borderBottom: "1px solid #e2e8f0",
-    background: "linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)"
-  },
-
-  logo3D: {
-    width: "52px",
-    height: "52px",
-    borderRadius: "14px",
-    background: "linear-gradient(145deg, #2563eb, #1e3a8a)",
+  logoBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    background: "linear-gradient(135deg, #2563eb, #4f46e5)",
     color: "#ffffff",
-    display: "grid",
-    placeItems: "center",
     fontWeight: 800,
-    fontSize: "19px",
-    boxShadow: "0 6px 0 #172554, 0 12px 20px rgba(30, 58, 138, 0.3)",
-    flexShrink: 0
-  },
-
-  brand: {
-    margin: 0,
-    fontSize: "20px",
-    fontWeight: 800,
-    color: "#1e3a8a",
-    lineHeight: 1.25
-  },
-
-  brandSub: {
-    margin: "4px 0 0",
-    color: "#64748b",
-    fontSize: "13px",
-    lineHeight: 1.4
-  },
-
-  topBadge: {
-    fontSize: "12.5px",
-    fontWeight: 800,
-    padding: "7px 14px",
-    borderRadius: "999px",
-    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.7)"
-  },
-
-  progress: {
+    fontSize: 16,
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    flexWrap: "wrap",
-    padding: "18px 20px",
-    background: "#f8fafc",
-    borderBottom: "1px solid #e2e8f0"
+    flexShrink: 0,
   },
-
+  brand: {
+    margin: 0,
+    fontSize: 18,
+    fontWeight: 800,
+    color: "#0f172a",
+  },
+  brandSub: {
+    margin: "2px 0 0",
+    fontSize: 12.5,
+    color: "#64748b",
+  },
+  topBadge: {
+    padding: "6px 12px",
+    borderRadius: 999,
+    fontSize: 12,
+    fontWeight: 700,
+  },
   stepCircle: {
-    width: "28px",
-    height: "28px",
+    width: 24,
+    height: 24,
     borderRadius: "50%",
-    display: "grid",
-    placeItems: "center",
-    background: "currentColor",
-    color: "#ffffff",
-    fontSize: "12px",
-    fontWeight: 800
-  },
-
-  stepActive: {
-    display: "flex",
-    alignItems: "center",
-    flexDirection: "column",
-    gap: "6px",
-    color: "#1d4ed8",
+    background: "#e2e8f0",
+    color: "#0f172a",
+    fontSize: 12,
     fontWeight: 700,
-    fontSize: "12.5px",
-    textAlign: "center"
-  },
-
-  stepDone: {
-    display: "flex",
+    display: "inline-flex",
     alignItems: "center",
-    flexDirection: "column",
-    gap: "6px",
-    color: "#15803d",
-    fontWeight: 700,
-    fontSize: "12.5px",
-    textAlign: "center"
+    justifyContent: "center",
+    flexShrink: 0,
   },
-
-  step: {
-    display: "flex",
-    alignItems: "center",
-    flexDirection: "column",
-    gap: "6px",
-    color: "#94a3b8",
-    fontSize: "12.5px",
-    textAlign: "center"
-  },
-
-  progressLine: {
-    width: "72px",
-    height: "3px",
-    borderRadius: "999px",
-    margin: "0 12px 22px"
-  },
-
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
-    gap: "22px",
-    padding: "24px 28px",
-    alignItems: "start",
-    flex: 1
-  },
-
-  leftColumn: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "20px"
-  },
-
-  rightColumn: {
-    display: "flex",
-    flexDirection: "column",
-    gap: "20px"
-  },
-
-  botCard3D: {
-    padding: "22px",
-    border: "1px solid #bfdbfe",
-    background: "linear-gradient(160deg, #eff6ff 0%, #dbeafe 100%)",
-    borderRadius: "16px",
-    boxShadow: "0 14px 30px rgba(37, 99, 235, 0.14), 0 5px 0 #93c5fd"
-  },
-
   botTop: {
     display: "flex",
     alignItems: "center",
-    gap: "12px"
+    gap: 12,
+    marginBottom: 14,
   },
-
-  botAvatar3D: {
-    width: "50px",
-    height: "50px",
-    borderRadius: "15px",
-    background: "#ffffff",
-    display: "grid",
-    placeItems: "center",
-    fontSize: "26px",
-    boxShadow: "0 6px 14px rgba(30, 58, 138, 0.18)",
-    flexShrink: 0
+  botAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    background: "#eff6ff",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: 22,
+    flexShrink: 0,
   },
-
   botName: {
     margin: 0,
-    fontSize: "17px",
+    fontSize: 16,
     fontWeight: 800,
-    color: "#1e3a8a"
+    color: "#0f172a",
   },
-
   botStatus: {
-    margin: "4px 0 0",
-    fontSize: "12.5px",
-    color: "#334155",
+    margin: "2px 0 0",
+    fontSize: 12,
+    color: "#475569",
     display: "flex",
     alignItems: "center",
-    fontWeight: 600
+    gap: 6,
   },
-
   onlineDot: {
-    display: "inline-block",
-    width: "8px",
-    height: "8px",
+    width: 8,
+    height: 8,
     borderRadius: "50%",
-    marginRight: "6px"
+    display: "inline-block",
   },
-
   botTag: {
-    fontSize: "10px",
-    fontWeight: 800,
-    color: "#1d4ed8",
-    background: "#ffffff",
-    padding: "5px 10px",
-    borderRadius: "999px",
-    letterSpacing: "0.6px",
-    boxShadow: "0 2px 6px rgba(29, 78, 216, 0.12)"
+    padding: "4px 9px",
+    borderRadius: 8,
+    background: "#f1f5f9",
+    color: "#334155",
+    fontSize: 11,
+    fontWeight: 700,
   },
-
   botMessage: {
-    marginTop: "16px",
-    background: "rgba(255, 255, 255, 0.78)",
-    padding: "14px 16px",
-    borderRadius: "12px",
-    border: "1px solid rgba(147, 197, 253, 0.65)"
+    background: "#f8fafc",
+    border: "1px solid #e2e8f0",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 14,
   },
-
   botGreeting: {
     margin: "0 0 6px",
-    fontSize: "14.5px",
-    lineHeight: 1.55,
-    color: "#0f172a"
+    fontSize: 13.5,
+    color: "#0f172a",
   },
-
   botBodyText: {
     margin: 0,
-    fontSize: "14px",
-    lineHeight: 1.7,
-    color: "#1e293b"
+    fontSize: 13,
+    lineHeight: 1.55,
+    color: "#334155",
   },
-
   voiceActions: {
     display: "flex",
+    gap: 8,
     flexWrap: "wrap",
-    gap: "10px",
-    marginTop: "14px"
   },
-
   voiceButton: {
-    border: "1px solid #93c5fd",
-    borderRadius: "9px",
-    padding: "9.5px 15px",
-    background: "#ffffff",
+    padding: "9px 14px",
+    borderRadius: 10,
+    border: "1px solid #bfdbfe",
+    background: "#eff6ff",
     color: "#1d4ed8",
-    cursor: "pointer",
     fontWeight: 700,
-    fontSize: "13px",
-    boxShadow: "0 3px 0 #93c5fd"
+    fontSize: 12.5,
+    cursor: "pointer",
   },
-
   stopVoiceButton: {
-    border: "1px solid #fca5a5",
-    borderRadius: "9px",
-    padding: "9.5px 14px",
+    padding: "9px 14px",
+    borderRadius: 10,
+    border: "1px solid #fecaca",
     background: "#fef2f2",
-    color: "#b91c1c",
-    cursor: "pointer",
+    color: "#dc2626",
     fontWeight: 700,
-    fontSize: "13px",
-    boxShadow: "0 3px 0 #fca5a5"
+    fontSize: 12.5,
+    cursor: "pointer",
   },
-
-  studentCard3D: {
+  studentIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    background: "#f1f5f9",
     display: "flex",
     alignItems: "center",
-    gap: "14px",
-    padding: "16px 18px",
-    background: "#ffffff",
+    justifyContent: "center",
+    fontSize: 20,
+    flexShrink: 0,
+  },
+  idBox: {
+    padding: "6px 10px",
+    borderRadius: 10,
+    background: "#f8fafc",
     border: "1px solid #e2e8f0",
-    borderRadius: "15px",
-    boxShadow: "0 10px 24px rgba(15, 23, 42, 0.06), 0 4px 0 #e2e8f0"
+    textAlign: "right",
   },
-
-  studentIcon3D: {
-    width: "44px",
-    height: "44px",
-    borderRadius: "12px",
-    background: "#f1f5f9",
-    display: "grid",
-    placeItems: "center",
-    fontSize: "24px",
-    flexShrink: 0
-  },
-
   metaLabel: {
     display: "block",
-    fontSize: "11.5px",
+    fontSize: 11,
     color: "#64748b",
-    marginBottom: "2px"
   },
-
   metaValue: {
-    fontSize: "15px",
+    fontSize: 13.5,
+    fontWeight: 700,
     color: "#0f172a",
-    fontWeight: 700
   },
-
-  idBox: {
-    textAlign: "right"
-  },
-
-  section3D: {
-    padding: "22px",
-    border: "1px solid #e2e8f0",
-    borderRadius: "16px",
-    background: "#ffffff",
-    boxShadow: "0 12px 26px rgba(15, 23, 42, 0.06), 0 4px 0 #e2e8f0"
-  },
-
   sectionHeaderRow: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
     flexWrap: "wrap",
-    gap: "10px"
+    marginBottom: 6,
   },
-
   sectionTitle: {
     margin: 0,
-    fontSize: "17px",
+    fontSize: 16,
     fontWeight: 800,
-    color: "#0f172a"
+    color: "#0f172a",
   },
-
   verifiedPill: {
-    fontSize: "12px",
-    fontWeight: 800,
-    padding: "5px 12px",
-    borderRadius: "999px",
+    padding: "4px 10px",
+    borderRadius: 999,
     background: "#dcfce7",
-    color: "#15803d"
+    color: "#15803d",
+    fontSize: 11.5,
+    fontWeight: 700,
   },
-
   validityPill: {
-    fontSize: "12px",
-    fontWeight: 800,
-    padding: "5px 12px",
-    borderRadius: "999px",
-    fontVariantNumeric: "tabular-nums"
+    padding: "4px 10px",
+    borderRadius: 999,
+    fontSize: 11.5,
+    fontWeight: 700,
   },
-
   description: {
-    margin: "8px 0 16px",
-    fontSize: "14px",
+    margin: "0 0 14px",
+    fontSize: 13,
+    lineHeight: 1.5,
     color: "#475569",
-    lineHeight: 1.65
   },
-
+  verifiedBox: {
+    padding: "12px 14px",
+    borderRadius: 12,
+    background: "#ecfdf5",
+    border: "1px solid #a7f3d0",
+    color: "#065f46",
+    fontSize: 13,
+    fontWeight: 600,
+    marginBottom: 14,
+  },
   label: {
     display: "block",
-    fontSize: "13.5px",
+    fontSize: 12.5,
     fontWeight: 700,
-    color: "#1e293b",
-    marginBottom: "8px"
+    color: "#334155",
+    marginBottom: 6,
   },
-
   input: {
     width: "100%",
     boxSizing: "border-box",
-    padding: "12px 14px",
+    padding: "11px 12px",
+    borderRadius: 10,
     border: "1px solid #cbd5e1",
-    borderRadius: "10px",
-    fontSize: "15px",
-    color: "#0f172a"
+    fontSize: 14,
+    color: "#0f172a",
+    background: "#ffffff",
   },
-
-  sendButton3D: {
+  primaryButton: {
     width: "100%",
-    padding: "13.5px 16px",
+    padding: "11px 16px",
+    borderRadius: 10,
     border: "none",
-    borderRadius: "11px",
-    background: "linear-gradient(180deg, #2563eb 0%, #1e40af 100%)",
+    background: "#2563eb",
     color: "#ffffff",
     fontWeight: 700,
-    fontSize: "14.5px",
+    fontSize: 13.5,
     cursor: "pointer",
-    boxShadow: "0 4px 0 #172554, 0 8px 18px rgba(30, 64, 175, 0.25)"
   },
-
+  secondaryButton: {
+    width: "100%",
+    marginTop: 12,
+    padding: "10px 14px",
+    borderRadius: 10,
+    border: "1px solid #cbd5e1",
+    background: "#f8fafc",
+    color: "#0f172a",
+    fontWeight: 700,
+    fontSize: 13,
+    cursor: "pointer",
+  },
   otpSection: {
-    marginTop: "22px",
-    paddingTop: "20px",
-    borderTop: "1px solid #e2e8f0"
+    marginTop: 16,
+    paddingTop: 16,
+    borderTop: "1px solid #e2e8f0",
   },
-
   emailNotice: {
     display: "flex",
-    alignItems: "center",
-    gap: "12px",
+    alignItems: "flex-start",
+    gap: 10,
+    padding: 12,
+    borderRadius: 12,
     background: "#eff6ff",
     border: "1px solid #bfdbfe",
-    padding: "13px 14px",
-    borderRadius: "11px",
-    marginBottom: "18px",
-    fontSize: "13.5px",
-    color: "#1e3a8a"
+    marginBottom: 14,
+    fontSize: 13,
+    color: "#1e3a8a",
   },
-
   emailNoticeSub: {
     margin: "3px 0 0",
-    fontSize: "13px",
-    color: "#1e40af"
+    fontSize: 12,
+    color: "#1e40af",
   },
-
   otpInput: {
     width: "100%",
     boxSizing: "border-box",
-    padding: "14px",
+    padding: "12px",
+    borderRadius: 10,
     border: "1.5px solid #93c5fd",
-    borderRadius: "11px",
-    fontSize: "26px",
-    letterSpacing: "12px",
-    textAlign: "center",
+    fontSize: 20,
     fontWeight: 800,
+    letterSpacing: "0.35em",
+    textAlign: "center",
     color: "#0f172a",
-    fontVariantNumeric: "tabular-nums"
   },
-
   otpMetaRow: {
     display: "flex",
-    alignItems: "center",
     justifyContent: "space-between",
-    gap: "10px",
-    marginTop: "8px",
-    marginBottom: "8px"
+    alignItems: "center",
+    gap: 8,
+    margin: "8px 0 12px",
+    fontSize: 12,
   },
-
   otpHint: {
-    fontSize: "12.5px",
-    color: "#64748b"
+    color: "#64748b",
   },
-
   otpTimerText: {
-    fontSize: "12.5px",
-    fontWeight: 800,
-    fontVariantNumeric: "tabular-nums"
-  },
-
-  verifyButton3D: {
-    width: "100%",
-    padding: "13.5px 16px",
-    border: "none",
-    borderRadius: "11px",
-    background: "linear-gradient(180deg, #16a34a 0%, #15803d 100%)",
-    color: "#ffffff",
     fontWeight: 700,
-    fontSize: "14.5px",
-    cursor: "pointer",
-    marginTop: "8px",
-    boxShadow: "0 4px 0 #14532d, 0 8px 18px rgba(21, 128, 61, 0.25)"
   },
-
-  checkRow: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "12px",
-    padding: "14px 0",
-    borderBottom: "1px solid #e2e8f0"
-  },
-
-  checkTitle: {
-    display: "block",
-    fontSize: "14px",
-    color: "#0f172a"
-  },
-
-  checkSub: {
-    display: "block",
-    fontSize: "12.5px",
-    color: "#64748b",
-    marginTop: "2px"
-  },
-
-  status: {
-    fontSize: "12px",
-    fontWeight: 700,
-    padding: "7px 12px",
-    borderRadius: "20px",
-    whiteSpace: "nowrap"
-  },
-
-  cameraButton3D: {
-    marginTop: "14px",
-    padding: "10.5px 16px",
-    border: "1px solid #cbd5e1",
-    borderRadius: "9px",
-    background: "#f8fafc",
-    color: "#0f172a",
-    cursor: "pointer",
-    fontWeight: 700,
-    fontSize: "13.5px",
-    boxShadow: "0 3px 0 #cbd5e1"
-  },
-
-  cameraHint: {
-    margin: "10px 0 0",
-    color: "#64748b",
-    fontSize: "12.5px",
-    lineHeight: 1.55
-  },
-
-  verifiedBox: {
-    marginTop: "10px",
-    padding: "14px 16px",
-    background: "#dcfce7",
-    border: "1px solid #86efac",
-    color: "#166534",
-    borderRadius: "11px",
-    fontWeight: 700,
-    fontSize: "14px",
-    lineHeight: 1.5
-  },
-
   errorBox: {
-    marginTop: "16px",
-    padding: "12px 14px",
-    borderRadius: "10px",
+    marginTop: 12,
+    padding: "10px 12px",
+    borderRadius: 10,
     background: "#fef2f2",
     border: "1px solid #fecaca",
     color: "#b91c1c",
-    fontSize: "13.5px",
-    lineHeight: 1.5,
-    fontWeight: 600
+    fontSize: 12.5,
+    fontWeight: 600,
   },
-
-  continueButton3D: {
-    width: "100%",
-    marginTop: "16px",
-    padding: "15px 18px",
-    background: "linear-gradient(180deg, #2563eb 0%, #1e40af 100%)",
-    color: "#ffffff",
-    border: "none",
-    borderRadius: "11px",
-    fontSize: "15px",
-    fontWeight: 800,
-    cursor: "pointer",
-    boxShadow: "0 5px 0 #172554, 0 12px 24px rgba(30, 64, 175, 0.3)"
+  checkTitle: {
+    display: "block",
+    fontSize: 13.5,
+    color: "#0f172a",
   },
-
-  footer: {
-    textAlign: "center",
-    fontSize: "12px",
-    lineHeight: 1.7,
+  checkSub: {
+    display: "block",
+    fontSize: 11.5,
     color: "#64748b",
-    padding: "14px 24px 20px",
-    borderTop: "1px solid #e2e8f0",
-    margin: 0,
-    background: "#f8fafc"
   },
-
+  statusBadge: {
+    padding: "5px 10px",
+    borderRadius: 999,
+    fontSize: 12,
+    fontWeight: 700,
+    flexShrink: 0,
+  },
   overlay: {
     position: "fixed",
     inset: 0,
-    zIndex: 9999,
-    background: "rgba(15, 23, 42, 0.65)",
-    backdropFilter: "blur(4px)",
+    background: "rgba(15, 23, 42, 0.55)",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    padding: "18px"
+    padding: 16,
+    zIndex: 9999,
   },
-
   popup: {
     position: "relative",
-    background: "#ffffff",
     width: "100%",
-    maxWidth: "410px",
-    borderRadius: "18px",
-    padding: "28px 24px 24px",
+    maxWidth: 400,
+    background: "#ffffff",
+    borderRadius: 18,
+    padding: 22,
     textAlign: "center",
-    boxShadow: "0 24px 60px rgba(0, 0, 0, 0.25), 0 5px 0 #cbd5e1"
+    boxShadow: "0 20px 50px rgba(0, 0, 0, 0.25)",
+    boxSizing: "border-box",
   },
-
   popupClose: {
     position: "absolute",
-    top: "12px",
-    right: "14px",
-    width: "32px",
-    height: "32px",
-    borderRadius: "8px",
+    top: 12,
+    right: 12,
+    width: 30,
+    height: 30,
+    borderRadius: "50%",
     border: "none",
     background: "#f1f5f9",
-    color: "#475569",
-    fontSize: "20px",
-    lineHeight: 1,
-    cursor: "pointer"
+    color: "#334155",
+    fontSize: 18,
+    cursor: "pointer",
   },
-
   popupIcon: {
-    width: "56px",
-    height: "56px",
+    width: 44,
+    height: 44,
     borderRadius: "50%",
-    margin: "0 auto",
-    display: "grid",
-    placeItems: "center",
-    fontSize: "28px",
-    fontWeight: 800
-  },
-
-  popupTitle: {
-    fontSize: "20px",
+    margin: "0 auto 12px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontSize: 20,
     fontWeight: 800,
-    margin: "16px 0 10px",
-    color: "#0f172a"
   },
-
+  popupTitle: {
+    margin: "0 0 8px",
+    fontSize: 18,
+    fontWeight: 800,
+    color: "#0f172a",
+  },
   popupText: {
-    fontSize: "14px",
+    margin: "0 0 18px",
+    fontSize: 13.5,
+    lineHeight: 1.5,
     color: "#475569",
-    lineHeight: 1.65,
-    margin: "0 0 22px"
   },
-
   popupButton: {
     width: "100%",
-    padding: "13px 16px",
+    padding: "11px 16px",
+    borderRadius: 10,
     border: "none",
-    borderRadius: "10px",
-    background: "linear-gradient(180deg, #2563eb 0%, #1e40af 100%)",
+    background: "#2563eb",
     color: "#ffffff",
     fontWeight: 700,
-    fontSize: "14.5px",
+    fontSize: 13.5,
     cursor: "pointer",
-    boxShadow: "0 4px 0 #172554"
-  }
+  },
 };
