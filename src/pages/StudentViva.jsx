@@ -1,12 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import api from "../services/api";
 
-const NEXT_QUESTION_ROUTES = [
-  (attemptId) => `/api/student/viva/attempt/${attemptId}/next`,
-  (attemptId) => `/api/student/viva/attempt/${attemptId}/next-question`,
-  (attemptId) => `/api/student/viva/attempt/${attemptId}/question`,
-];
-
 const extractApiError = (err, fallback) =>
   err?.response?.data?.message ||
   err?.response?.data?.error ||
@@ -18,6 +12,26 @@ const formatClock = (totalSec) => {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+};
+
+const isHindiSubjectViva = (vivaObj) => {
+  const subj = String(vivaObj?.subject || "").toLowerCase();
+  const title = String(vivaObj?.title || "").toLowerCase();
+  return (
+    subj.includes("hindi") ||
+    subj.includes("sanskrit") ||
+    title.includes("hindi")
+  );
+};
+
+const isMathsSubjectViva = (vivaObj) => {
+  const subj = String(vivaObj?.subject || "").toLowerCase();
+  const title = String(vivaObj?.title || "").toLowerCase();
+  return (
+    subj.includes("math") ||
+    subj.includes("ganit") ||
+    title.includes("math")
+  );
 };
 
 const resolveDynamicDurationSeconds = (sourceObj) => {
@@ -208,19 +222,32 @@ const normalizeAvailableViva = (row) => {
   };
 };
 
-const GOOD_PRAISE_PHRASES = [
-  "Good job! Well done, you nailed it.",
-  "Nice work! That was clear and well explained.",
-  "Great answer! You got the main idea right.",
-  "Well done! Solid explanation.",
-  "Awesome! You explained that really well.",
+const GOOD_PRAISE_EN = [
+  "Good job! You answered that part clearly and accurately.",
+  "Nice work! Your explanation makes complete sense.",
+  "Great answer! You hit the main point well.",
+  "Well done! That was a thoughtful response.",
 ];
 
-const IMPROVE_PHRASES = [
-  "You should say it like this: keep it clear and focus on the key point.",
-  "You should explain that a bit more clearly next time.",
-  "Close, but you should answer it more directly.",
-  "You should give a clearer explanation for this one.",
+const IMPROVE_COACH_EN = [
+  "You should focus directly on the core definition and give one clear example.",
+  "You should explain the key rule a bit more clearly.",
+  "Close, but you should state the exact concept first.",
+  "You should keep your answer crisp and point-to-point.",
+];
+
+const GOOD_PRAISE_HI = [
+  "बहुत अच्छे! आपने उत्तर स्पष्ट और सही तरीके से दिया है।",
+  "शाबाश! आपकी व्याख्या बिल्कुल सही है।",
+  "बहुत बढ़िया! आपने मुख्य बिंदु सही पकड़ लिया है।",
+  "उत्तम! आपका उत्तर सटीक और स्पष्ट रहा।",
+];
+
+const IMPROVE_COACH_HI = [
+  "आपको मुख्य परिभाषा और एक स्पष्ट उदाहरण के साथ उत्तर देना चाहिए।",
+  "आपको संबंधित नियम को और थोड़ा स्पष्ट रूप से बताना चाहिए।",
+  "काफी करीब हैं, लेकिन पहले सही नाम या नियम स्पष्ट करें।",
+  "आपको उत्तर संक्षिप्त और विषय से जुड़ा रखना चाहिए।",
 ];
 
 const pickVariedPhrase = (list, seedNum) => {
@@ -229,52 +256,58 @@ const pickVariedPhrase = (list, seedNum) => {
   return list[idx];
 };
 
-// Varied teacher speech without "feedback" word; does NOT repeat next question twice
 const buildTeacherEvalSpeech = (
   evalData,
   questionNumber,
   qMaxScore,
-  submittedAnswer
+  submittedAnswer,
+  isHindiMode
 ) => {
   const score = Number(evalData?.score ?? 0);
-  const maxQ = Number(evalData?.maxScore ?? qMaxScore ?? 10);
+  const maxQ = Number(evalData?.maxScore ?? evalData?.max_score ?? qMaxScore ?? 10);
   const backendText = String(evalData?.feedback || "")
     .replace(/\bfeedback\b/gi, "")
     .trim();
-  const expected = String(evalData?.expectedAnswer || "").trim();
+  const expected = String(evalData?.expectedAnswer || evalData?.expected_answer || "").trim();
 
   const isBlank =
     !submittedAnswer ||
     String(submittedAnswer).startsWith("[") ||
     score <= 0;
   const ratio = maxQ > 0 ? score / maxQ : 0;
-  const isStrong = !isBlank && (evalData?.isCorrect === true || ratio >= 0.6);
+  const isStrong =
+    !isBlank &&
+    (evalData?.isCorrect === true || evalData?.is_correct === true || ratio >= 0.6);
 
-  const scoreLine = `${score} out of ${maxQ}.`;
-
-  if (isStrong) {
-    const praise =
-      backendText || pickVariedPhrase(GOOD_PRAISE_PHRASES, questionNumber);
-    return `${scoreLine} ${praise}`.trim();
+  if (isHindiMode) {
+    const scoreLine = `${score} में से ${maxQ} अंक।`;
+    if (isStrong) {
+      const praise =
+        backendText || pickVariedPhrase(GOOD_PRAISE_HI, questionNumber);
+      return `${scoreLine} ${praise}`.trim();
+    }
+    const coachLine =
+      backendText || pickVariedPhrase(IMPROVE_COACH_HI, questionNumber);
+    const hintLine = expected ? ` सही उत्तर है: ${expected}।` : "";
+    return `${scoreLine} ${coachLine}${hintLine}`.trim();
   }
 
+  const scoreLine = `${score} out of ${maxQ}.`;
+  if (isStrong) {
+    const praise =
+      backendText || pickVariedPhrase(GOOD_PRAISE_EN, questionNumber);
+    return `${scoreLine} ${praise}`.trim();
+  }
   const coachLine =
-    backendText || pickVariedPhrase(IMPROVE_PHRASES, questionNumber);
-  const guidedCoach = /you should/i.test(coachLine)
-    ? coachLine
-    : `You should answer like this: ${coachLine}`;
-
-  const correctHint = expected
-    ? ` The right answer is ${expected}.`
-    : "";
-
-  return `${scoreLine} ${guidedCoach}${correctHint}`.trim();
+    backendText || pickVariedPhrase(IMPROVE_COACH_EN, questionNumber);
+  const hintLine = expected ? ` The right answer is ${expected}.` : "";
+  return `${scoreLine} ${coachLine}${hintLine}`.trim();
 };
 
 const PITCH_PRESETS = {
-  low: { label: "Low Pitch", pitch: 0.82 },
+  low: { label: "Low Pitch", pitch: 0.84 },
   normal: { label: "Normal Pitch", pitch: 1.0 },
-  high: { label: "High Pitch", pitch: 1.24 },
+  high: { label: "High Pitch", pitch: 1.22 },
 };
 
 const VIVA_ASSISTANTS = [
@@ -282,7 +315,7 @@ const VIVA_ASSISTANTS = [
     id: "aarav",
     name: "Prof. Aarav",
     gender: "male",
-    badge: "3D Male AI Examiner",
+    badge: "Male Teacher • Calm Voice",
     accent: "#38bdf8",
     bgStart: "#0b132b",
     bgEnd: "#1d4ed8",
@@ -290,15 +323,15 @@ const VIVA_ASSISTANTS = [
     skinColor: "#eab676",
     suitColor: "#1e40af",
     pitchPreset: "low",
-    pitch: 0.86,
-    rate: 1.0,
-    voiceHints: ["rishi", "prabhat", "male", "david", "guy", "mark", "daniel"],
+    pitch: 0.85,
+    rate: 0.96,
+    voiceHints: ["rishi", "prabhat", "madhur", "male", "david", "guy", "mark", "daniel"],
   },
   {
     id: "ananya",
     name: "Prof. Ananya",
     gender: "female",
-    badge: "3D Female AI Examiner",
+    badge: "Female Teacher • Warm Voice",
     accent: "#f472b6",
     bgStart: "#1e1b4b",
     bgEnd: "#9d174d",
@@ -306,15 +339,15 @@ const VIVA_ASSISTANTS = [
     skinColor: "#f3c69f",
     suitColor: "#be185d",
     pitchPreset: "high",
-    pitch: 1.15,
-    rate: 1.02,
-    voiceHints: ["heera", "priya", "female", "zira", "aria", "samantha", "veena"],
+    pitch: 1.18,
+    rate: 0.98,
+    voiceHints: ["swara", "heera", "priya", "female", "zira", "aria", "samantha", "veena"],
   },
   {
     id: "kabir",
     name: "Dr. Kabir",
     gender: "male",
-    badge: "3D Male Senior Examiner",
+    badge: "Senior Male Teacher • Deep Voice",
     accent: "#34d399",
     bgStart: "#052e16",
     bgEnd: "#0f766e",
@@ -322,15 +355,15 @@ const VIVA_ASSISTANTS = [
     skinColor: "#d99b66",
     suitColor: "#047857",
     pitchPreset: "low",
-    pitch: 0.8,
-    rate: 0.98,
-    voiceHints: ["david", "mark", "rishi", "male", "alex", "tom", "george"],
+    pitch: 0.78,
+    rate: 0.94,
+    voiceHints: ["david", "mark", "rishi", "prabhat", "male", "alex", "tom", "george"],
   },
   {
     id: "meera",
     name: "Dr. Meera",
     gender: "female",
-    badge: "3D Female Academic Examiner",
+    badge: "Academic Female Teacher • Clear Voice",
     accent: "#a78bfa",
     bgStart: "#2e1065",
     bgEnd: "#4c1d95",
@@ -338,18 +371,39 @@ const VIVA_ASSISTANTS = [
     skinColor: "#f7cfa8",
     suitColor: "#6d28d9",
     pitchPreset: "high",
-    pitch: 1.08,
-    rate: 1.04,
-    voiceHints: ["aria", "veena", "heera", "female", "victoria", "karen", "moira"],
+    pitch: 1.1,
+    rate: 1.0,
+    voiceHints: ["aria", "veena", "heera", "swara", "female", "victoria", "karen", "moira"],
   },
 ];
 
-const pickBrowserVoiceForAssistant = (assistant, availableVoices) => {
+const pickBrowserVoiceForAssistant = (
+  assistant,
+  availableVoices,
+  preferHindi = false
+) => {
   const list = Array.isArray(availableVoices) ? availableVoices : [];
   if (!list.length) return null;
 
   const hints = assistant?.voiceHints || [];
   const genderTag = assistant?.gender || "male";
+
+  if (preferHindi) {
+    const hiVoices = list.filter((v) =>
+      String(v.lang || "").toLowerCase().includes("hi")
+    );
+    const matchedHi = hiVoices.find((v) => {
+      const n = String(v.name || "").toLowerCase();
+      return hints.some((h) => n.includes(h));
+    });
+    if (matchedHi) return matchedHi;
+    if (hiVoices.length >= 2) {
+      return genderTag === "female"
+        ? hiVoices[hiVoices.length - 1]
+        : hiVoices[0];
+    }
+    if (hiVoices.length === 1) return hiVoices[0];
+  }
 
   const matched =
     list.find((v) => {
@@ -392,8 +446,8 @@ const FULLSCREEN_VIVA_CSS = `
     box-sizing: border-box;
     padding: 18px 22px;
     margin: 0;
-    background: #f8fafc;
-    color: #0f172a;
+    background: #060913;
+    color: #f8fafc;
     font-family: Inter, Segoe UI, system-ui, sans-serif;
   }
   .sv-fullscreen-shell.sv-dark-live {
@@ -404,9 +458,12 @@ const FULLSCREEN_VIVA_CSS = `
     max-width: 100vw;
     overflow-y: auto;
     z-index: 99999;
-    background: #050814;
+    background: #040711;
     color: #f8fafc;
     padding: 18px 16px 28px;
+  }
+  .sv-fullscreen-shell.sv-dark-live.sv-correct-theme {
+    background: radial-gradient(circle at top, #06281e 0%, #040b14 65%);
   }
   .sv-fullscreen-inner {
     width: 100%;
@@ -569,7 +626,7 @@ function StudentViva({ userId, studentName, studentClass }) {
   const [selectedAssistantId, setSelectedAssistantId] = useState(
     VIVA_ASSISTANTS[0].id
   );
-  const [assistantStepDone, setAssistantStepDone] = useState(false);
+  const [stepStage, setStepStage] = useState("select_teacher");
   const [pitchMode, setPitchMode] = useState("normal");
   const [availableVoices, setAvailableVoices] = useState([]);
 
@@ -579,7 +636,6 @@ function StudentViva({ userId, studentName, studentClass }) {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
 
-  // System Check Popup State (Internet -> Camera ON -> Mic)
   const [checkPopupOpen, setCheckPopupOpen] = useState(false);
   const [pendingStartViva, setPendingStartViva] = useState(null);
   const [checkSteps, setCheckSteps] = useState({
@@ -597,6 +653,7 @@ function StudentViva({ userId, studentName, studentClass }) {
   const [currentQuestion, setCurrentQuestion] = useState("");
   const [qaPairs, setQaPairs] = useState([]);
   const [totalScoreSoFar, setTotalScoreSoFar] = useState(0);
+  const [lastEvalStatus, setLastEvalStatus] = useState(null);
   const [vivaError, setVivaError] = useState("");
   const [pendingNextRetry, setPendingNextRetry] = useState(null);
 
@@ -632,11 +689,20 @@ function StudentViva({ userId, studentName, studentClass }) {
   const photosCapturedRef = useRef(0);
   const activeAttemptRef = useRef(null);
   const questionNumRef = useRef(1);
+  const activeVivaRef = useRef(null);
 
   activeAttemptRef.current = attemptId;
   questionNumRef.current = questionNumber;
+  activeVivaRef.current = activeViva;
 
-  const isLiveDarkScreen = Boolean(activeViva && !submitSuccess);
+  const isHindiViva = useMemo(
+    () => isHindiSubjectViva(activeViva),
+    [activeViva]
+  );
+  const isMathsViva = useMemo(
+    () => isMathsSubjectViva(activeViva),
+    [activeViva]
+  );
 
   const selectedAssistant = useMemo(
     () =>
@@ -650,6 +716,14 @@ function StudentViva({ userId, studentName, studentClass }) {
   const activeTotalMaxScore =
     activeViva?.totalMaxScore ??
     (activeViva?.total_questions || 0) * activeQuestionMaxScore;
+
+  const isCorrectDarkTheme = useMemo(() => {
+    if (!lastEvalStatus) return false;
+    return (
+      lastEvalStatus.isCorrect === true ||
+      Number(lastEvalStatus.score) >= Number(lastEvalStatus.maxScore) * 0.6
+    );
+  }, [lastEvalStatus]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -700,6 +774,12 @@ function StudentViva({ userId, studentName, studentClass }) {
       rootEl.requestFullscreen().catch(() => {});
     }
   }, []);
+
+  useEffect(() => {
+    if (activeViva && !submitSuccess) {
+      enterFullscreenSafe();
+    }
+  }, [activeViva, submitSuccess, enterFullscreenSafe]);
 
   const attachCameraStream = useCallback(async () => {
     if (
@@ -892,6 +972,8 @@ function StudentViva({ userId, studentName, studentClass }) {
       return;
     }
 
+    const hindiMode = isHindiSubjectViva(activeVivaRef.current || activeViva);
+
     shouldListenRef.current = true;
     committedSpeechRef.current = String(answerRef.current || "").trim();
 
@@ -905,7 +987,7 @@ function StudentViva({ userId, studentName, studentClass }) {
     }
 
     const rec = new SpeechRecognition();
-    rec.lang = "en-IN";
+    rec.lang = hindiMode ? "hi-IN" : "en-IN";
     rec.interimResults = true;
     rec.continuous = true;
     rec.maxAlternatives = 3;
@@ -997,9 +1079,8 @@ function StudentViva({ userId, studentName, studentClass }) {
 
   startListeningRef.current = startListening;
 
-  // Speaks a single line cleanly (no duplicate repeating)
   const speakSingleLine = useCallback(
-    (lineText, onDone = null, overrideAssistant = null) => {
+    (lineText, onDone = null, overrideAssistant = null, preferHindi = false) => {
       stopListening();
       const cleanLine = String(lineText || "").trim();
 
@@ -1017,7 +1098,11 @@ function StudentViva({ userId, studentName, studentClass }) {
       const voices = availableVoices.length
         ? availableVoices
         : window.speechSynthesis.getVoices() || [];
-      const chosenVoice = pickBrowserVoiceForAssistant(activeBot, voices);
+      const chosenVoice = pickBrowserVoiceForAssistant(
+        activeBot,
+        voices,
+        preferHindi
+      );
       const preset = PITCH_PRESETS[pitchMode];
       const computedPitch =
         pitchMode === "normal"
@@ -1029,8 +1114,11 @@ function StudentViva({ userId, studentName, studentClass }) {
         const utter = new SpeechSynthesisUtterance(cleanLine);
         if (chosenVoice) {
           utter.voice = chosenVoice;
+          utter.lang = chosenVoice.lang || (preferHindi ? "hi-IN" : "en-IN");
+        } else {
+          utter.lang = preferHindi ? "hi-IN" : "en-IN";
         }
-        utter.rate = Math.min(10, Math.max(0.1, activeBot.rate || 1.0));
+        utter.rate = Math.min(10, Math.max(0.1, activeBot.rate || 0.98));
         utter.pitch = Math.min(2, Math.max(0.1, computedPitch));
 
         utter.onstart = () => setIsSpeaking(true);
@@ -1092,36 +1180,36 @@ function StudentViva({ userId, studentName, studentClass }) {
           : [];
         histRows.forEach((h) => {
           const vid = h?.viva_id ?? h?.vivaId ?? h?.id;
-          const st = String(h?.status || "").toLowerCase();
-          if (
-            vid &&
-            (!st || ["completed", "submitted", "evaluated"].includes(st))
-          ) {
+          if (vid !== undefined && vid !== null && checkVivaAlreadyAttempted(h)) {
             doneIds.add(String(vid));
           }
         });
       }
-      setCompletedVivaIds(Array.from(doneIds));
 
       const rawList = Array.isArray(availRes.value.data?.vivas)
         ? availRes.value.data.vivas
+        : Array.isArray(availRes.value.data)
+        ? availRes.value.data
         : [];
-      const cleanList = rawList
-        .filter(isVivaAvailable)
-        .map((row) => {
-          const norm = normalizeAvailableViva(row);
-          if (!norm) return null;
-          const matchedDone = doneIds.has(String(norm.id));
-          return {
-            ...norm,
-            alreadyAttempted: norm.alreadyAttempted || matchedDone,
-          };
-        })
-        .filter((v) => v && v.id !== undefined && v.id !== null);
 
-      setVivas(cleanList);
+      const normalized = rawList
+        .filter(isVivaAvailable)
+        .map(normalizeAvailableViva)
+        .filter(Boolean)
+        .map((item) => ({
+          ...item,
+          alreadyAttempted:
+            item.alreadyAttempted || doneIds.has(String(item.id)),
+        }));
+
+      setVivas(normalized);
+      setCompletedVivaIds(
+        normalized
+          .filter((item) => item.alreadyAttempted)
+          .map((item) => String(item.id))
+      );
     } catch (err) {
-      setErrorMsg(extractApiError(err, "Unable to fetch available vivas."));
+      setErrorMsg(extractApiError(err, "Unable to load available vivas."));
     } finally {
       setLoading(false);
     }
@@ -1131,530 +1219,656 @@ function StudentViva({ userId, studentName, studentClass }) {
     fetchVivas();
   }, [fetchVivas]);
 
-  const subjects = useMemo(() => {
+  const subjectOptions = useMemo(() => {
     const set = new Set();
-    vivas.forEach((v) => v.subject && set.add(v.subject));
+    vivas.forEach((v) => {
+      if (v.subject) set.add(v.subject);
+    });
     return ["ALL", ...Array.from(set)];
   }, [vivas]);
 
   const filteredVivas = useMemo(() => {
     if (selectedSubject === "ALL") return vivas;
-    return vivas.filter(
-      (v) => String(v.subject).toLowerCase() === selectedSubject.toLowerCase()
-    );
+    return vivas.filter((v) => v.subject === selectedSubject);
   }, [vivas, selectedSubject]);
 
-  const runCheckPopupSequence = useCallback(async () => {
-    setCheckPopupError("");
-    setAllChecksTicked(false);
+  const handleOpenSystemCheckPopup = (vivaItem) => {
+    if (!vivaItem) return;
+    if (
+      vivaItem.alreadyAttempted ||
+      completedVivaIds.includes(String(vivaItem.id))
+    ) {
+      setErrorMsg("You have already completed this viva.");
+      return;
+    }
+    setPendingStartViva(vivaItem);
     setCheckSteps({
-      internet: "checking",
+      internet: "idle",
       camera: "idle",
       mic: "idle",
     });
+    setAllChecksTicked(false);
+    setCheckPopupError("");
+    setCheckPopupOpen(true);
+  };
 
-    await new Promise((r) => setTimeout(r, 350));
-    const online =
-      typeof navigator === "undefined" ? true : navigator.onLine !== false;
-    if (!online) {
-      setCheckSteps({ internet: "fail", camera: "idle", mic: "idle" });
-      setCheckPopupError("No internet connection.");
-      return false;
+  const handleRunSequentialSystemCheck = async () => {
+    setCheckPopupError("");
+    setAllChecksTicked(false);
+
+    setCheckSteps({ internet: "checking", camera: "idle", mic: "idle" });
+    const onlineOk =
+      typeof navigator === "undefined" ? true : Boolean(navigator.onLine);
+    await new Promise((r) => setTimeout(r, 250));
+
+    if (!onlineOk) {
+      setCheckSteps({ internet: "failed", camera: "idle", mic: "idle" });
+      setCheckPopupError(
+        "No internet connection detected. Please connect to the internet and try again."
+      );
+      return;
     }
-    setCheckSteps({ internet: "done", camera: "checking", mic: "idle" });
+    setCheckSteps({ internet: "passed", camera: "checking", mic: "idle" });
 
-    await new Promise((r) => setTimeout(r, 350));
     const camOk = await attachCameraStream();
     if (!camOk) {
-      setCheckSteps({ internet: "done", camera: "fail", mic: "idle" });
-      setCheckPopupError("Camera permission denied.");
-      return false;
+      setCheckSteps({ internet: "passed", camera: "failed", mic: "idle" });
+      setCheckPopupError(
+        "Camera permission failed. Please allow camera access in your browser."
+      );
+      return;
     }
-    setCheckSteps({ internet: "done", camera: "done", mic: "checking" });
+    setCheckSteps({ internet: "passed", camera: "passed", mic: "checking" });
 
-    await new Promise((r) => setTimeout(r, 350));
     const micOk = await requestMicPermissionAndUnlockVoice();
     if (!micOk) {
-      setCheckSteps({ internet: "done", camera: "done", mic: "fail" });
-      setCheckPopupError("Microphone permission denied.");
-      return false;
+      setCheckSteps({ internet: "passed", camera: "passed", mic: "failed" });
+      setCheckPopupError(
+        "Microphone permission failed. Please allow microphone access to speak answers."
+      );
+      return;
     }
 
-    setCheckSteps({ internet: "done", camera: "done", mic: "done" });
+    setCheckSteps({ internet: "passed", camera: "passed", mic: "passed" });
     setAllChecksTicked(true);
-    return true;
-  }, [attachCameraStream, requestMicPermissionAndUnlockVoice]);
+  };
 
-  const openCheckPopupForViva = useCallback(
-    async (vivaObj) => {
-      if (!vivaObj || vivaObj.alreadyAttempted) return;
-      setPendingStartViva(vivaObj);
-      setCheckPopupOpen(true);
-      await runCheckPopupSequence();
-    },
-    [runCheckPopupSequence]
-  );
-
-  const fetchNextVivaQuestionFromApi = useCallback(
-    async (currentAttemptId, studentId) => {
-      let lastErr = null;
-      for (const buildUrl of NEXT_QUESTION_ROUTES) {
-        const url = buildUrl(currentAttemptId);
-        try {
-          const res = await api.get(url, {
-            params: { studentId, student_id: studentId },
-          });
-          return res.data || {};
-        } catch (err) {
-          lastErr = err;
-          const status = Number(err?.response?.status);
-          if (status !== 404) {
-            throw err;
-          }
-        }
-      }
-      throw lastErr || new Error("Next question route not found.");
-    },
-    []
-  );
-
-  const applyNextQuestionPayload = useCallback(
-    (nextData, fallbackNextNum, fallbackTopic) => {
-      const totalConfiguredQ =
-        Number(activeViva?.total_questions ?? activeViva?.totalQuestions) || 5;
-
-      const nextQText = String(
-        nextData?.question ??
-          nextData?.nextQuestion ??
-          nextData?.next_question ??
-          ""
-      ).trim();
-
-      if (nextData?.completed === true || !nextQText) {
-        setSessionDone(true);
-        setPendingNextRetry(null);
-        speakSingleLine("All questions completed. Click Submit Viva.", null);
+  const startVivaSession = useCallback(
+    async (vivaItem) => {
+      if (!vivaItem) return;
+      if (
+        vivaItem.alreadyAttempted ||
+        completedVivaIds.includes(String(vivaItem.id))
+      ) {
+        setErrorMsg("You have already attempted this viva.");
         return;
       }
-
-      const nextQNum =
-        Number(nextData?.questionNumber ?? nextData?.question_number) ||
-        fallbackNextNum;
-      const nextTopic = String(
-        nextData?.topic ?? nextData?.topicName ?? fallbackTopic ?? ""
-      ).trim();
-
-      setPendingNextRetry(null);
-      setVivaError("");
-      setQuestionNumber(nextQNum);
-      setCurrentTopic(nextTopic);
-      setCurrentQuestion(nextQText);
-
-      // Speak only the new question once (no duplicate prefix)
-      speakSingleLine(`Question ${nextQNum}: ${nextQText}`, () => {
-        if (typeof startListeningRef.current === "function") {
-          startListeningRef.current();
-        }
-      });
-    },
-    [activeViva, speakSingleLine]
-  );
-
-  const handleRetryNextQuestion = useCallback(async () => {
-    if (!pendingNextRetry || isGenerating) return;
-    setIsGenerating(true);
-    setVivaError("");
-    try {
-      const nextData = await fetchNextVivaQuestionFromApi(
-        pendingNextRetry.attemptId,
-        pendingNextRetry.studentId
-      );
-      applyNextQuestionPayload(
-        nextData,
-        pendingNextRetry.nextNum,
-        pendingNextRetry.topic
-      );
-    } catch (err) {
-      setVivaError(extractApiError(err, "Next question route not found."));
-    } finally {
-      setIsGenerating(false);
-    }
-  }, [
-    pendingNextRetry,
-    isGenerating,
-    fetchNextVivaQuestionFromApi,
-    applyNextQuestionPayload,
-  ]);
-
-  const submitAllToBackend = useCallback(
-    async (vivaObj, currentAttemptId, spokenClosing = "") => {
-      if (isSubmitting) return;
 
       const studentId = resolveStudentId();
-      if (!studentId || !currentAttemptId) {
-        setVivaError("Invalid student or attempt ID");
+      if (!studentId) {
+        setErrorMsg("Student login not found. Please log in again.");
         return;
       }
 
-      setIsSubmitting(true);
+      const hindiMode = isHindiSubjectViva(vivaItem);
+      const mathsMode = isMathsSubjectViva(vivaItem);
+
+      setErrorMsg("");
       setVivaError("");
       setPendingNextRetry(null);
-      stopListening();
+      setLastEvalStatus(null);
+      setIsGenerating(true);
+      setSubmitSuccess(false);
+      setShowSubmitConfirm(false);
+      setSessionDone(false);
+      setFinalReport(null);
+      setQaPairs([]);
+      setTotalScoreSoFar(0);
+      setAnswerText("");
+      setLiveTranscript("");
+      committedSpeechRef.current = "";
+      answerRef.current = "";
+      advancingRef.current = false;
+      photosCapturedRef.current = 0;
+      switchCountRef.current = 0;
+      lastSwitchTsRef.current = 0;
+      setProctorWarning("");
+      setTerminatedByProctor(false);
 
       try {
+        enterFullscreenSafe();
+
+        const res = await api.post(`/api/student/viva/${vivaItem.id}/start`, {
+          studentId,
+          student_id: studentId,
+          ...(mathsMode ? { mathsDirectAnswerOnly: true } : {}),
+        });
+
+        const data = res.data || {};
+        const createdAttemptId = data.attemptId ?? data.attempt_id;
+        if (!createdAttemptId) {
+          throw new Error("Start response missing attemptId.");
+        }
+
+        const firstQText =
+          data.question ??
+          data.firstQuestion ??
+          data.first_question ??
+          "";
+        if (!String(firstQText).trim()) {
+          throw new Error("Start response missing first question.");
+        }
+
+        const totalQ =
+          Number(data.totalQuestions ?? data.total_questions) ||
+          vivaItem.total_questions ||
+          5;
+        const qMax = resolveQuestionMaxScore(
+          { ...vivaItem, ...data },
+          totalQ
+        );
+        const durationSec = resolveDynamicDurationSeconds({
+          ...vivaItem,
+          ...data,
+        });
+        const snapshotsCount = resolveSnapshotCount({ ...vivaItem, ...data });
+
+        const hydratedViva = {
+          ...vivaItem,
+          total_questions: totalQ,
+          questionMaxScore: qMax,
+          totalMaxScore: Math.round(qMax * totalQ * 100) / 100,
+          durationSeconds: durationSec,
+          targetPhotos: snapshotsCount,
+        };
+
+        setActiveViva(hydratedViva);
+        setAttemptId(createdAttemptId);
+        setQuestionNumber(1);
+        setCurrentTopic(
+          data.topic ||
+            data.currentTopic ||
+            hydratedViva.topics?.[0] ||
+            hydratedViva.subject
+        );
+        setCurrentQuestion(firstQText);
+
+        setTimeout(() => {
+          enterFullscreenSafe();
+          attachCameraStream();
+        }, 120);
+
+        const greetingLine = hindiMode
+          ? `नमस्ते ${studentName || "छात्र"}। मैं ${selectedAssistant.name} हूँ। प्रश्न एक: ${firstQText}`
+          : `Hello ${studentName || "Student"}. I am ${selectedAssistant.name}. Question 1: ${firstQText}`;
+
+        speakSingleLine(
+          greetingLine,
+          () => {
+            if (startListeningRef.current) startListeningRef.current();
+          },
+          selectedAssistant,
+          hindiMode
+        );
+      } catch (err) {
+        exitFullscreenSafe();
+        stopCameraStream();
+        setErrorMsg(extractApiError(err, "Unable to start viva."));
+      } finally {
+        setIsGenerating(false);
+      }
+    },
+    [
+      completedVivaIds,
+      resolveStudentId,
+      studentName,
+      selectedAssistant,
+      speakSingleLine,
+      enterFullscreenSafe,
+      exitFullscreenSafe,
+      attachCameraStream,
+      stopCameraStream,
+    ]
+  );
+
+  const handleConfirmPopupAndStart = async () => {
+    const vivaToLaunch = pendingStartViva;
+    if (!vivaToLaunch || !allChecksTicked) return;
+    enterFullscreenSafe();
+    setCheckPopupOpen(false);
+    setPendingStartViva(null);
+    await startVivaSession(vivaToLaunch);
+  };
+
+  const fetchNextQuestionFromBackend = useCallback(
+    async (attId, updatedPairs, nextQNum, vivaMeta) => {
+      const studentId = resolveStudentId();
+      const res = await api.get(`/api/student/viva/attempt/${attId}/next`, {
+        params: {
+          studentId,
+          student_id: studentId,
+          questionNumber: nextQNum,
+          answeredCount: updatedPairs.length,
+        },
+      });
+
+      const data = res.data || {};
+      if (data.completed === true || data.done === true) {
+        return { completed: true };
+      }
+
+      const nextQText =
+        data.question ??
+        data.nextQuestion ??
+        data.next_question ??
+        "";
+      if (!String(nextQText).trim()) {
+        throw new Error("Next question response missing question text.");
+      }
+
+      return {
+        completed: false,
+        question: nextQText,
+        topic:
+          data.topic ||
+          data.nextTopic ||
+          vivaMeta?.topics?.[(nextQNum - 1) % (vivaMeta?.topics?.length || 1)] ||
+          vivaMeta?.subject ||
+          "",
+        questionNumber: Number(data.questionNumber) || nextQNum,
+      };
+    },
+    [resolveStudentId]
+  );
+
+  const handleCompleteViva = useCallback(
+    async (overridePairs = null, autoReason = "") => {
+      if (!activeViva || !attemptId) return;
+      stopListening();
+      setIsSubmitting(true);
+      setVivaError("");
+
+      const pairsToSubmit = Array.isArray(overridePairs)
+        ? overridePairs
+        : qaPairs;
+      const studentId = resolveStudentId();
+      const hindiMode = isHindiSubjectViva(activeViva);
+
+      try {
+        await captureAndUploadSnapshot();
+
         const res = await api.post(
-          `/api/student/viva/attempt/${currentAttemptId}/submit`,
+          `/api/student/viva/attempt/${attemptId}/submit`,
           {
             studentId,
             student_id: studentId,
-          },
-          {
-            params: { studentId, student_id: studentId },
+            qaPairs: pairsToSubmit,
+            autoSubmitted: Boolean(autoReason),
+            reason: autoReason || undefined,
           }
         );
 
-        if (res.data?.success === false) {
-          throw new Error(res.data.message || "Viva submission failed");
-        }
-
-        setFinalReport(res.data);
-        setSubmitSuccess(true);
+        const data = res.data || {};
+        setFinalReport(data);
         setSessionDone(true);
+        setSubmitSuccess(true);
         setShowSubmitConfirm(false);
         stopCameraStream();
         exitFullscreenSafe();
 
-        setCompletedVivaIds((prev) =>
-          prev.includes(String(vivaObj.id))
-            ? prev
-            : [...prev, String(vivaObj.id)]
-        );
+        if (activeViva?.id !== undefined && activeViva?.id !== null) {
+          const vidStr = String(activeViva.id);
+          setCompletedVivaIds((prev) =>
+            prev.includes(vidStr) ? prev : [...prev, vidStr]
+          );
+          setVivas((prev) =>
+            prev.map((v) =>
+              String(v.id) === vidStr ? { ...v, alreadyAttempted: true } : v
+            )
+          );
+        }
 
-        const doneMsg = spokenClosing
-          ? `${spokenClosing} Viva submitted. Total score ${res.data?.totalScore ?? 0} out of ${res.data?.maxScore ?? 0}.`
-          : `Viva submitted. Total score ${res.data?.totalScore ?? 0} out of ${res.data?.maxScore ?? 0}.`;
-        speakSingleLine(doneMsg, null);
+        const totalEarned =
+          data.totalScore ??
+          data.total_score ??
+          pairsToSubmit.reduce((acc, item) => acc + (Number(item.score) || 0), 0);
+
+        const endLine = hindiMode
+          ? `मौखिक परीक्षा पूर्ण हुई। आपका कुल अंक ${totalEarned} है।`
+          : `Viva completed. Your total score is ${totalEarned}.`;
+
+        speakSingleLine(endLine, null, selectedAssistant, hindiMode);
       } catch (err) {
-        setVivaError(extractApiError(err, "Failed to submit viva."));
+        setVivaError(extractApiError(err, "Unable to submit viva."));
       } finally {
         setIsSubmitting(false);
       }
     },
     [
-      isSubmitting,
+      activeViva,
+      attemptId,
+      qaPairs,
       resolveStudentId,
+      captureAndUploadSnapshot,
       stopListening,
       stopCameraStream,
       exitFullscreenSafe,
       speakSingleLine,
+      selectedAssistant,
     ]
   );
 
-  const launchVivaAfterPopup = useCallback(async () => {
-    const vivaToStart = pendingStartViva;
-    if (!vivaToStart || vivaToStart.alreadyAttempted) return;
-
-    const studentId = resolveStudentId();
-    if (!studentId) {
-      setCheckPopupError("Invalid student ID.");
-      return;
-    }
-
-    setCheckPopupOpen(false);
-    setErrorMsg("");
-    setVivaError("");
-    setPendingNextRetry(null);
-    setIsGenerating(true);
-    setTotalScoreSoFar(0);
-
-    setProctorWarning("");
-    setTerminatedByProctor(false);
-    setSubmitSuccess(false);
-    setSessionDone(false);
-    setFinalReport(null);
-    setShowSubmitConfirm(false);
-
-    switchCountRef.current = 0;
-    photosCapturedRef.current = 0;
-
-    setQaPairs([]);
-    setQuestionNumber(1);
-    committedSpeechRef.current = "";
-    setAnswerText("");
-    setLiveTranscript("");
-
-    enterFullscreenSafe();
-
-    try {
-      const startRes = await api.post(
-        `/api/student/viva/${vivaToStart.id}/start`,
-        {
-          studentId,
-          student_id: studentId,
-        },
-        {
-          params: { studentId, student_id: studentId },
-        }
-      );
-
-      const data = startRes.data || {};
-      const resolvedAttemptId = Number(data.attemptId || data.attempt_id);
-
-      if (!resolvedAttemptId || !data.question) {
-        throw new Error("First question or attempt ID missing.");
+  const handleSubmitAnswer = useCallback(
+    async (forcedAnswer = null) => {
+      if (
+        !activeViva ||
+        !attemptId ||
+        advancingRef.current ||
+        isGenerating ||
+        isSubmitting
+      ) {
+        return;
       }
 
-      const totalQ =
-        Number(data.totalQuestions ?? data.total_questions) ||
-        vivaToStart.total_questions;
-      const qMax = resolveQuestionMaxScore(
-        { ...vivaToStart, ...data, ...(data.viva || {}) },
-        totalQ
-      );
-      const dynamicDurationSec = resolveDynamicDurationSeconds({
-        ...vivaToStart,
-        ...data,
-        ...(data.viva || {}),
-        ...(data.attempt || {}),
-      });
+      const rawAns =
+        typeof forcedAnswer === "string"
+          ? forcedAnswer
+          : String(answerRef.current || "").trim();
 
-      const startedViva = {
-        ...vivaToStart,
-        total_questions: totalQ,
-        questionMaxScore: qMax,
-        totalMaxScore: Math.round(qMax * totalQ * 100) / 100,
-        durationSeconds: dynamicDurationSec,
-      };
+      const submittedAnswer =
+        rawAns ||
+        (isHindiSubjectViva(activeViva)
+          ? "[कोई उत्तर नहीं दिया गया]"
+          : "[No answer spoken]");
 
-      const q1 = Number(data.questionNumber ?? data.question_number ?? 1) || 1;
-      setActiveViva(startedViva);
-      setAttemptId(resolvedAttemptId);
-      setQuestionNumber(q1);
-      setCurrentTopic(data.topic || data.topicName || data.topic_name || "");
-      setCurrentQuestion(data.question);
+      advancingRef.current = true;
+      stopListening();
+      setIsSubmitting(true);
+      setVivaError("");
+      setPendingNextRetry(null);
 
-      speakSingleLine(`Question ${q1}: ${data.question}`, () => {
-        if (typeof startListeningRef.current === "function") {
-          startListeningRef.current();
+      const hindiMode = isHindiSubjectViva(activeViva);
+      const mathsMode = isMathsSubjectViva(activeViva);
+      const studentId = resolveStudentId();
+
+      try {
+        const evalRes = await api.post(
+          `/api/student/viva/attempt/${attemptId}/answer`,
+          {
+            studentId,
+            student_id: studentId,
+            questionNumber: Number(questionNumber),
+            question: String(currentQuestion || ""),
+            answer: String(submittedAnswer),
+            language: hindiMode ? "hi" : "en",
+            ...(mathsMode ? { mathsDirectAnswerOnly: true } : {}),
+          }
+        );
+
+        const rootData = evalRes.data || {};
+        const evalData =
+          rootData.evaluation && typeof rootData.evaluation === "object"
+            ? rootData.evaluation
+            : rootData;
+
+        const maxForQ = Number(
+          evalData.maxScore ??
+            evalData.max_score ??
+            rootData.savedAnswer?.max_score ??
+            activeQuestionMaxScore
+        );
+
+        const rawEarned =
+          evalData.score ??
+          rootData.savedAnswer?.score ??
+          rootData.score ??
+          0;
+        const earned = Number.isFinite(Number(rawEarned))
+          ? Number(rawEarned)
+          : 0;
+
+        const isAnsCorrect = Boolean(
+          evalData.isCorrect ?? evalData.is_correct ?? earned >= maxForQ * 0.6
+        );
+
+        const cleanFeedback = String(evalData.feedback || "")
+          .replace(/\bfeedback\b/gi, "")
+          .trim();
+
+        const newPair = {
+          questionNumber,
+          topic: currentTopic,
+          question: currentQuestion,
+          answer: submittedAnswer,
+          score: earned,
+          maxScore: maxForQ,
+          feedback: cleanFeedback,
+          expectedAnswer: String(
+            evalData.expectedAnswer || evalData.expected_answer || ""
+          ).trim(),
+          isCorrect: isAnsCorrect,
+        };
+
+        setLastEvalStatus({
+          score: earned,
+          maxScore: maxForQ,
+          isCorrect: isAnsCorrect,
+          feedback: cleanFeedback,
+        });
+
+        const alreadyRecorded = qaPairs.some(
+          (p) => Number(p.questionNumber) === Number(questionNumber)
+        );
+        const updatedPairs = alreadyRecorded ? qaPairs : [...qaPairs, newPair];
+        if (!alreadyRecorded) {
+          setQaPairs(updatedPairs);
+          setTotalScoreSoFar(
+            (prev) => Math.round((prev + earned) * 100) / 100
+          );
         }
-      });
-    } catch (err) {
-      exitFullscreenSafe();
-      setErrorMsg(extractApiError(err, "Unable to start viva."));
-    } finally {
-      setIsGenerating(false);
-    }
-  }, [
-    pendingStartViva,
-    resolveStudentId,
-    enterFullscreenSafe,
-    exitFullscreenSafe,
-    speakSingleLine,
-  ]);
 
-  const handleSaveAndNextQuestion = useCallback(async () => {
+        const evalSpeech = buildTeacherEvalSpeech(
+          { ...evalData, score: earned, maxScore: maxForQ, isCorrect: isAnsCorrect },
+          questionNumber,
+          maxForQ,
+          submittedAnswer,
+          hindiMode
+        );
+
+        const isLastQuestion =
+          questionNumber >= (activeViva.total_questions || 5);
+
+        if (isLastQuestion) {
+          setIsSubmitting(false);
+          speakSingleLine(
+            evalSpeech,
+            () => {
+              handleCompleteViva(updatedPairs);
+            },
+            selectedAssistant,
+            hindiMode
+          );
+          return;
+        }
+
+        setIsSubmitting(false);
+        setIsGenerating(true);
+
+        const nextQNum = questionNumber + 1;
+        const nextResult = await fetchNextQuestionFromBackend(
+          attemptId,
+          updatedPairs,
+          nextQNum,
+          activeViva
+        );
+
+        setIsGenerating(false);
+
+        if (nextResult.completed) {
+          handleCompleteViva(updatedPairs);
+          return;
+        }
+
+        setQuestionNumber(nextResult.questionNumber);
+        setCurrentTopic(nextResult.topic);
+        setCurrentQuestion(nextResult.question);
+        setAnswerText("");
+        setLiveTranscript("");
+        committedSpeechRef.current = "";
+        answerRef.current = "";
+        advancingRef.current = false;
+
+        speakSingleLine(
+          evalSpeech,
+          () => {
+            const nextQSpeech = hindiMode
+              ? `अगला प्रश्न, प्रश्न ${nextResult.questionNumber}: ${nextResult.question}`
+              : `Next question, Question ${nextResult.questionNumber}: ${nextResult.question}`;
+            speakSingleLine(
+              nextQSpeech,
+              () => {
+                if (startListeningRef.current) startListeningRef.current();
+              },
+              selectedAssistant,
+              hindiMode
+            );
+          },
+          selectedAssistant,
+          hindiMode
+        );
+      } catch (err) {
+        setIsSubmitting(false);
+        setIsGenerating(false);
+        advancingRef.current = false;
+        const statusCode = err?.response?.status;
+        const baseMsg = extractApiError(
+          err,
+          "Unable to evaluate or load next question."
+        );
+        setVivaError(
+          statusCode ? `${baseMsg} (HTTP ${statusCode})` : baseMsg
+        );
+        setPendingNextRetry({ answer: submittedAnswer });
+      }
+    },
+    [
+      activeViva,
+      attemptId,
+      isGenerating,
+      isSubmitting,
+      stopListening,
+      resolveStudentId,
+      questionNumber,
+      currentQuestion,
+      activeQuestionMaxScore,
+      currentTopic,
+      qaPairs,
+      fetchNextQuestionFromBackend,
+      handleCompleteViva,
+      speakSingleLine,
+      selectedAssistant,
+    ]
+  );
+
+  timeUpHandlerRef.current = () => {
+    if (!activeViva || sessionDone || submitSuccess || terminatedByProctor) return;
+    const currentAns = String(answerRef.current || "").trim();
+    const updated = currentAns
+      ? [
+          ...qaPairs,
+          {
+            questionNumber,
+            topic: currentTopic,
+            question: currentQuestion,
+            answer: currentAns,
+            score: 0,
+            maxScore: activeQuestionMaxScore,
+            feedback: isHindiSubjectViva(activeViva)
+              ? "समय समाप्त होने पर उत्तर स्वतः दर्ज किया गया।"
+              : "Recorded when viva timer ended.",
+            expectedAnswer: "",
+            isCorrect: false,
+          },
+        ]
+      : qaPairs;
+    handleCompleteViva(updated, "TIMER_EXPIRED");
+  };
+
+  useEffect(() => {
     if (
       !activeViva ||
       !attemptId ||
-      advancingRef.current ||
-      isGenerating ||
-      isSubmitting ||
       sessionDone ||
-      submitSuccess
+      submitSuccess ||
+      terminatedByProctor
     ) {
       return;
     }
 
-    const studentId = resolveStudentId();
-    if (!studentId) {
-      setVivaError("Invalid student or attempt ID");
-      return;
-    }
+    const handleTabOrWindowSwitch = () => {
+      if (document.visibilityState === "hidden" || !document.hasFocus()) {
+        const now = Date.now();
+        if (now - lastSwitchTsRef.current < 1500) return;
+        lastSwitchTsRef.current = now;
+        switchCountRef.current += 1;
 
-    advancingRef.current = true;
-    setIsGenerating(true);
-    setVivaError("");
-    setPendingNextRetry(null);
-    stopListening();
-
-    const spokenAnswer = String(answerRef.current || "").trim();
-    const submittedAnswer = spokenAnswer || "[Skipped / No answer]";
-
-    const totalConfiguredQ =
-      Number(activeViva.total_questions ?? activeViva.totalQuestions) || 5;
-
-    try {
-      const ansRes = await api.post(
-        `/api/student/viva/attempt/${attemptId}/answer`,
-        {
-          studentId,
-          student_id: studentId,
-          questionNumber,
-          question_number: questionNumber,
-          topicName: currentTopic,
-          question: currentQuestion,
-          answer: submittedAnswer,
-        },
-        {
-          params: { studentId, student_id: studentId },
-        }
-      );
-
-      const ansData = ansRes.data || {};
-      const evalObj = ansData.evaluation || {
-        score: 0,
-        maxScore: activeQuestionMaxScore,
-        feedback: "",
-        expectedAnswer: "",
-        isCorrect: false,
-      };
-
-      const earned = Number(evalObj.score ?? 0) || 0;
-      setTotalScoreSoFar((prev) => Math.round((prev + earned) * 100) / 100);
-
-      setQaPairs((prev) => [
-        ...prev,
-        {
-          questionNumber,
-          topicName: currentTopic,
-          question: currentQuestion,
-          answer: submittedAnswer,
-          evaluation: evalObj,
-        },
-      ]);
-
-      committedSpeechRef.current = "";
-      setAnswerText("");
-      setLiveTranscript("");
-
-      const teacherSpeech = buildTeacherEvalSpeech(
-        evalObj,
-        questionNumber,
-        activeQuestionMaxScore,
-        submittedAnswer
-      );
-
-      const hasNextAvailable =
-        ansData.nextQuestionAvailable === true ||
-        (ansData.nextQuestionAvailable === undefined &&
-          questionNumber < totalConfiguredQ);
-
-      if (!hasNextAvailable || questionNumber >= totalConfiguredQ) {
-        setSessionDone(true);
-        speakSingleLine(
-          `${teacherSpeech} All questions done. Click Submit Viva.`,
-          null
-        );
-        return;
-      }
-
-      // Speak teacher remark once, then fetch and speak next question once
-      speakSingleLine(teacherSpeech, async () => {
-        try {
-          const nextData = await fetchNextVivaQuestionFromApi(
-            attemptId,
-            studentId
+        if (switchCountRef.current === 1) {
+          setProctorWarning(
+            isHindiSubjectViva(activeViva)
+              ? "चेतावनी 1/2: परीक्षा के दौरान टैब या विंडो न बदलें। दोबारा स्विच करने पर मौखिक परीक्षा स्वतः सबमिट हो जाएगी।"
+              : "Warning 1/2: Do not switch tabs or leave the exam window. One more switch will auto-submit your viva."
           );
-          applyNextQuestionPayload(nextData, questionNumber + 1, currentTopic);
-        } catch (nextErr) {
-          const nextErrMsg = extractApiError(
-            nextErr,
-            "Next question route not found."
-          );
-          setVivaError(nextErrMsg);
-          setPendingNextRetry({
-            attemptId,
-            studentId,
-            nextNum: questionNumber + 1,
-            topic: currentTopic,
-          });
+        } else {
+          setTerminatedByProctor(true);
+          stopListening();
+          handleCompleteViva(qaPairs, "TAB_SWITCH_LIMIT");
         }
-      });
-    } catch (err) {
-      setVivaError(extractApiError(err, "Failed to evaluate answer."));
-    } finally {
-      setIsGenerating(false);
-      advancingRef.current = false;
-    }
-  }, [
-    activeViva,
-    attemptId,
-    isGenerating,
-    isSubmitting,
-    sessionDone,
-    submitSuccess,
-    resolveStudentId,
-    stopListening,
-    questionNumber,
-    currentTopic,
-    currentQuestion,
-    activeQuestionMaxScore,
-    fetchNextVivaQuestionFromApi,
-    applyNextQuestionPayload,
-    speakSingleLine,
-  ]);
-
-  useEffect(() => {
-    timeUpHandlerRef.current = () => {
-      if (!sessionDone) {
-        handleSaveAndNextQuestion();
-      } else {
-        submitAllToBackend(activeViva, attemptId, "Time is up.");
-      }
-    };
-  }, [
-    sessionDone,
-    handleSaveAndNextQuestion,
-    submitAllToBackend,
-    activeViva,
-    attemptId,
-  ]);
-
-  useEffect(() => {
-    if (!activeViva || !attemptId || submitSuccess || terminatedByProctor) {
-      return;
-    }
-
-    const registerViolation = () => {
-      const now = Date.now();
-      if (now - lastSwitchTsRef.current < 1500) return;
-      lastSwitchTsRef.current = now;
-      switchCountRef.current += 1;
-
-      if (switchCountRef.current >= 3) {
-        setTerminatedByProctor(true);
-        stopListening();
-        submitAllToBackend(
-          activeViva,
-          attemptId,
-          "Session ended due to repeated screen switch."
-        );
-      } else {
-        setProctorWarning(
-          `Warning ${switchCountRef.current}/2: Stay on this screen.`
-        );
       }
     };
 
-    const onVisibility = () => {
-      if (document.hidden) registerViolation();
-    };
-    const onBlur = () => registerViolation();
-
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", handleTabOrWindowSwitch);
+    window.addEventListener("blur", handleTabOrWindowSwitch);
     return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", handleTabOrWindowSwitch);
+      window.removeEventListener("blur", handleTabOrWindowSwitch);
     };
   }, [
     activeViva,
     attemptId,
+    sessionDone,
     submitSuccess,
     terminatedByProctor,
+    qaPairs,
+    handleCompleteViva,
     stopListening,
-    submitAllToBackend,
   ]);
+
+  const [secondsLeft, setSecondsLeft] = useState(600);
+  useEffect(() => {
+    if (
+      !activeViva ||
+      !attemptId ||
+      sessionDone ||
+      submitSuccess ||
+      terminatedByProctor
+    ) {
+      return;
+    }
+
+    setSecondsLeft(activeViva.durationSeconds || 600);
+    const interval = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          if (timeUpHandlerRef.current) timeUpHandlerRef.current();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [activeViva, attemptId, sessionDone, submitSuccess, terminatedByProctor]);
 
   const handleBackToList = () => {
     stopListening();
@@ -1664,60 +1878,1065 @@ function StudentViva({ userId, studentName, studentClass }) {
       window.speechSynthesis.cancel();
     }
     setActiveViva(null);
-    setPendingStartViva(null);
-    setCheckPopupOpen(false);
     setAttemptId(null);
     setQaPairs([]);
-    setTotalScoreSoFar(0);
     setFinalReport(null);
-    setSessionDone(false);
     setSubmitSuccess(false);
-    setShowSubmitConfirm(false);
+    setSessionDone(false);
+    setLastEvalStatus(null);
     setVivaError("");
     setPendingNextRetry(null);
     fetchVivas();
   };
 
-  const displayedQuestionNum = sessionDone
-    ? activeViva?.total_questions || questionNumber
-    : Math.min(questionNumber, activeViva?.total_questions || questionNumber);
+  if (activeViva && submitSuccess) {
+    const computedTotal =
+      finalReport?.totalScore ??
+      finalReport?.total_score ??
+      qaPairs.reduce((sum, item) => sum + (Number(item.score) || 0), 0);
+    const computedMax =
+      finalReport?.totalMaxScore ??
+      finalReport?.total_max_score ??
+      activeTotalMaxScore ??
+      qaPairs.length * activeQuestionMaxScore;
 
-  const renderCheckIcon = (state) => {
-    if (state === "done") return "✓";
-    if (state === "checking") return "•••";
-    if (state === "fail") return "✕";
-    return "•";
-  };
+    return (
+      <div className="sv-fullscreen-shell">
+        <style>{FULLSCREEN_VIVA_CSS}</style>
+        <div className="sv-fullscreen-inner">
+          <div
+            style={{
+              background: "#0b1120",
+              border: "1px solid #1e293b",
+              borderRadius: "18px",
+              padding: "24px",
+              boxShadow: "0 12px 32px rgba(0, 0, 0, 0.45)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "12px",
+                marginBottom: "18px",
+              }}
+            >
+              <div>
+                <span
+                  style={{
+                    display: "inline-block",
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    background: "rgba(16, 185, 129, 0.16)",
+                    color: "#34d399",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    marginBottom: "6px",
+                  }}
+                >
+                  ✓ Viva Submitted
+                </span>
+                <h2
+                  style={{
+                    margin: 0,
+                    fontSize: "22px",
+                    fontWeight: 800,
+                    color: "#f8fafc",
+                  }}
+                >
+                  {activeViva.title} ({activeViva.subject})
+                </h2>
+              </div>
+
+              <div
+                style={{
+                  background: "rgba(37, 99, 235, 0.16)",
+                  border: "1px solid rgba(96, 165, 250, 0.35)",
+                  borderRadius: "14px",
+                  padding: "12px 18px",
+                  textAlign: "right",
+                }}
+              >
+                <div style={{ fontSize: "12px", color: "#93c5fd" }}>
+                  Total Score
+                </div>
+                <div
+                  style={{
+                    fontSize: "24px",
+                    fontWeight: 800,
+                    color: "#60a5fa",
+                  }}
+                >
+                  {computedTotal} / {computedMax}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gap: "12px", marginBottom: "20px" }}>
+              {qaPairs.map((item, idx) => (
+                <div
+                  key={`${item.questionNumber}-${idx}`}
+                  style={{
+                    border: "1px solid #1e293b",
+                    borderRadius: "12px",
+                    padding: "14px",
+                    background: "#0f172a",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                      marginBottom: "6px",
+                    }}
+                  >
+                    <strong style={{ fontSize: "14px", color: "#f8fafc" }}>
+                      Q.{item.questionNumber}: {item.question}
+                    </strong>
+                    <span
+                      style={{
+                        fontWeight: 800,
+                        color: item.isCorrect ? "#34d399" : "#f8fafc",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {item.score} / {item.maxScore}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: "13px", color: "#cbd5e1" }}>
+                    <strong>{isHindiViva ? "उत्तर:" : "Answer:"}</strong>{" "}
+                    {item.answer}
+                  </div>
+                  {item.feedback && (
+                    <div
+                      style={{
+                        fontSize: "12.5px",
+                        color: "#93c5fd",
+                        marginTop: "6px",
+                      }}
+                    >
+                      <strong>
+                        {isHindiViva ? "शिक्षक टिप्पणी:" : "Teacher Note:"}
+                      </strong>{" "}
+                      {item.feedback}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleBackToList}
+              style={{
+                padding: "11px 18px",
+                borderRadius: "10px",
+                border: "none",
+                background: "#2563eb",
+                color: "#ffffff",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Back to Vivas
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (activeViva) {
+    return (
+      <div
+        className={`sv-fullscreen-shell sv-dark-live ${
+          isCorrectDarkTheme ? "sv-correct-theme" : ""
+        }`}
+      >
+        <style>{FULLSCREEN_VIVA_CSS}</style>
+        <video
+          ref={videoRef}
+          autoPlay
+          muted
+          playsInline
+          style={{ display: "none" }}
+        />
+
+        <div className="sv-fullscreen-inner">
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: "10px",
+              background: isCorrectDarkTheme
+                ? "rgba(6, 40, 30, 0.85)"
+                : "rgba(15, 23, 42, 0.92)",
+              border: isCorrectDarkTheme
+                ? "1px solid rgba(52, 211, 153, 0.4)"
+                : "1px solid rgba(148, 163, 184, 0.25)",
+              borderRadius: "16px",
+              padding: "12px 16px",
+              marginBottom: "14px",
+            }}
+          >
+            <div>
+              <div style={{ fontSize: "15px", fontWeight: 800 }}>
+                {activeViva.title} • {activeViva.subject}
+              </div>
+              <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                {isHindiViva
+                  ? `प्रश्न ${questionNumber} / ${activeViva.total_questions} • हिंदी माध्यम (hi-IN)`
+                  : isMathsViva
+                  ? `Question ${questionNumber} of ${activeViva.total_questions} • Direct Answer Mode`
+                  : `Question ${questionNumber} of ${activeViva.total_questions}`}
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                flexWrap: "wrap",
+              }}
+            >
+              <span
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: "999px",
+                  background: "rgba(56, 189, 248, 0.16)",
+                  color: "#7dd3fc",
+                  fontWeight: 800,
+                  fontSize: "13px",
+                }}
+              >
+                ⏱ {formatClock(secondsLeft)}
+              </span>
+
+              <span
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: "999px",
+                  background: "rgba(52, 211, 153, 0.16)",
+                  color: "#6ee7b7",
+                  fontWeight: 800,
+                  fontSize: "13px",
+                }}
+              >
+                Score: {totalScoreSoFar}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setVoiceEnabled((v) => !v)}
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: "10px",
+                  border: "1px solid rgba(148, 163, 184, 0.35)",
+                  background: "rgba(30, 41, 59, 0.9)",
+                  color: "#f8fafc",
+                  fontWeight: 700,
+                  fontSize: "12px",
+                  cursor: "pointer",
+                }}
+              >
+                {voiceEnabled ? "Voice On" : "Voice Off"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSubmitConfirm(true)}
+                disabled={isSubmitting || isGenerating}
+                style={{
+                  padding: "7px 14px",
+                  borderRadius: "10px",
+                  border: "none",
+                  background: "#dc2626",
+                  color: "#ffffff",
+                  fontWeight: 700,
+                  fontSize: "12px",
+                  cursor: "pointer",
+                }}
+              >
+                Finish & Submit
+              </button>
+            </div>
+          </div>
+
+          {proctorWarning && (
+            <div
+              style={{
+                background: "rgba(245, 158, 11, 0.16)",
+                border: "1px solid #f59e0b",
+                color: "#fde68a",
+                borderRadius: "12px",
+                padding: "10px 14px",
+                fontSize: "13px",
+                marginBottom: "12px",
+              }}
+            >
+              {proctorWarning}
+            </div>
+          )}
+
+          <div
+            style={{
+              background: isCorrectDarkTheme
+                ? "rgba(6, 36, 28, 0.9)"
+                : "rgba(15, 23, 42, 0.94)",
+              border: isCorrectDarkTheme
+                ? "1px solid rgba(52, 211, 153, 0.38)"
+                : "1px solid rgba(148, 163, 184, 0.25)",
+              borderRadius: "18px",
+              padding: "18px",
+              marginBottom: "14px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "14px",
+                marginBottom: "14px",
+              }}
+            >
+              <AssistantAvatarCardArt
+                assistant={selectedAssistant}
+                size={68}
+                isSpeaking={isSpeaking}
+              />
+
+              <div style={{ flex: 1 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <strong style={{ fontSize: "16px", color: "#f8fafc" }}>
+                    {selectedAssistant.name}
+                  </strong>
+                  <span
+                    style={{
+                      fontSize: "11.5px",
+                      padding: "3px 9px",
+                      borderRadius: "999px",
+                      background: isSpeaking
+                        ? "rgba(56, 189, 248, 0.22)"
+                        : isListening
+                        ? "rgba(52, 211, 153, 0.22)"
+                        : "rgba(148, 163, 184, 0.18)",
+                      color: isSpeaking
+                        ? "#7dd3fc"
+                        : isListening
+                        ? "#6ee7b7"
+                        : "#cbd5e1",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {isSpeaking
+                      ? isHindiViva
+                        ? "शिक्षक बोल रहे हैं..."
+                        : "Teacher Speaking..."
+                      : isListening
+                      ? isHindiViva
+                        ? "सुन रहे हैं (हिंदी)..."
+                        : "Listening..."
+                      : "Ready"}
+                  </span>
+                </div>
+
+                {currentTopic && (
+                  <div
+                    style={{
+                      fontSize: "12px",
+                      color: "#94a3b8",
+                      marginTop: "3px",
+                    }}
+                  >
+                    {isHindiViva ? "विषय/प्रकरण:" : "Topic:"} {currentTopic}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: "rgba(30, 41, 59, 0.75)",
+                border: "1px solid rgba(148, 163, 184, 0.22)",
+                borderRadius: "14px",
+                padding: "14px",
+                marginBottom: "14px",
+              }}
+            >
+              <div
+                style={{
+                  fontSize: "12px",
+                  color: "#94a3b8",
+                  marginBottom: "4px",
+                }}
+              >
+                {isHindiViva
+                  ? `प्रश्न ${questionNumber}`
+                  : `Question ${questionNumber}`}
+              </div>
+              <div
+                style={{
+                  fontSize: "17px",
+                  fontWeight: 700,
+                  lineHeight: 1.55,
+                  color: "#ffffff",
+                }}
+              >
+                {isGenerating
+                  ? isHindiViva
+                    ? "अगला प्रश्न तैयार किया जा रहा है..."
+                    : "Preparing next question..."
+                  : currentQuestion}
+              </div>
+            </div>
+
+            <label
+              htmlFor="sv-answer-textarea"
+              style={{
+                display: "block",
+                fontSize: "12.5px",
+                fontWeight: 700,
+                color: "#cbd5e1",
+                marginBottom: "6px",
+              }}
+            >
+              {isHindiViva
+                ? "आपका उत्तर (बोलें या हिंदी में टाइप करें)"
+                : isMathsViva
+                ? "Your Answer (Speak or type only the final answer — no steps needed)"
+                : "Your Answer (Speak or type below)"}
+            </label>
+
+            <textarea
+              id="sv-answer-textarea"
+              rows={4}
+              value={answerText}
+              onChange={(e) => {
+                setAnswerText(e.target.value);
+                committedSpeechRef.current = e.target.value;
+              }}
+              placeholder={
+                isHindiViva
+                  ? "यहाँ अपना उत्तर बोलें या लिखें..."
+                  : isMathsViva
+                  ? "Speak or type only the final value / formula..."
+                  : "Speak or type your answer here..."
+              }
+              style={{
+                width: "100%",
+                boxSizing: "border-box",
+                borderRadius: "12px",
+                border: "1px solid rgba(148, 163, 184, 0.35)",
+                background: "#070d19",
+                color: "#f8fafc",
+                padding: "12px",
+                fontSize: "14px",
+                lineHeight: 1.5,
+                resize: "vertical",
+              }}
+            />
+
+            {liveTranscript && (
+              <div
+                style={{
+                  marginTop: "6px",
+                  fontSize: "12px",
+                  color: "#7dd3fc",
+                }}
+              >
+                {isHindiViva ? "लाइव सुनाई दिया:" : "Hearing live:"}{" "}
+                {liveTranscript}
+              </div>
+            )}
+
+            {vivaError && (
+              <div
+                style={{
+                  marginTop: "10px",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  background: "rgba(239, 68, 68, 0.16)",
+                  border: "1px solid #ef4444",
+                  color: "#fca5a5",
+                  fontSize: "13px",
+                }}
+              >
+                {vivaError}
+              </div>
+            )}
+
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "10px",
+                marginTop: "14px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => (isListening ? stopListening() : startListening())}
+                disabled={isGenerating || isSubmitting}
+                style={{
+                  padding: "10px 16px",
+                  borderRadius: "10px",
+                  border: "1px solid rgba(148, 163, 184, 0.35)",
+                  background: isListening ? "#059669" : "#1e293b",
+                  color: "#ffffff",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                {isListening ? "Stop Speaking" : "Speak Answer"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  speakSingleLine(
+                    currentQuestion,
+                    () => {
+                      if (startListeningRef.current) {
+                        startListeningRef.current();
+                      }
+                    },
+                    selectedAssistant,
+                    isHindiViva
+                  )
+                }
+                disabled={!currentQuestion || isGenerating || isSubmitting}
+                style={{
+                  padding: "10px 16px",
+                  borderRadius: "10px",
+                  border: "1px solid rgba(148, 163, 184, 0.35)",
+                  background: "#1e293b",
+                  color: "#e2e8f0",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Listen Again
+              </button>
+
+              {pendingNextRetry ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleSubmitAnswer(pendingNextRetry.answer)}
+                    style={{
+                      padding: "10px 18px",
+                      borderRadius: "10px",
+                      border: "none",
+                      background: "#f59e0b",
+                      color: "#0f172a",
+                      fontWeight: 800,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Save & Next
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCompleteViva(qaPairs)}
+                    style={{
+                      padding: "10px 18px",
+                      borderRadius: "10px",
+                      border: "none",
+                      background: "#16a34a",
+                      color: "#ffffff",
+                      fontWeight: 800,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Finish & Submit
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleSubmitAnswer()}
+                  disabled={isGenerating || isSubmitting}
+                  style={{
+                    padding: "10px 18px",
+                    borderRadius: "10px",
+                    border: "none",
+                    background: "#2563eb",
+                    color: "#ffffff",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    opacity: isGenerating || isSubmitting ? 0.65 : 1,
+                  }}
+                >
+                  {isSubmitting
+                    ? "Saving..."
+                    : questionNumber >= (activeViva.total_questions || 5)
+                    ? "Save & Submit"
+                    : "Save & Next"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showSubmitConfirm && (
+            <div
+              style={{
+                position: "fixed",
+                inset: 0,
+                background: "rgba(2, 6, 23, 0.8)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "16px",
+                zIndex: 100000,
+              }}
+            >
+              <div
+                style={{
+                  width: "100%",
+                  maxWidth: "400px",
+                  background: "#0f172a",
+                  border: "1px solid rgba(148, 163, 184, 0.3)",
+                  borderRadius: "16px",
+                  padding: "20px",
+                  color: "#f8fafc",
+                }}
+              >
+                <h3 style={{ margin: "0 0 8px", fontSize: "17px" }}>
+                  {isHindiViva ? "मौखिक परीक्षा सबमिट करें?" : "Submit Viva Now?"}
+                </h3>
+                <p
+                  style={{
+                    margin: "0 0 16px",
+                    fontSize: "13px",
+                    color: "#cbd5e1",
+                  }}
+                >
+                  {isHindiViva
+                    ? "सबमिट करने के बाद आप इस परीक्षा में और उत्तर नहीं दे पाएंगे।"
+                    : "Once submitted, you cannot answer further questions in this viva."}
+                </p>
+                <div style={{ display: "flex", gap: "10px" }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowSubmitConfirm(false)}
+                    style={{
+                      flex: 1,
+                      padding: "10px",
+                      borderRadius: "10px",
+                      border: "1px solid #475569",
+                      background: "transparent",
+                      color: "#e2e8f0",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCompleteViva(qaPairs)}
+                    style={{
+                      flex: 1,
+                      padding: "10px",
+                      borderRadius: "10px",
+                      border: "none",
+                      background: "#16a34a",
+                      color: "#ffffff",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Finish & Submit
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div
-      className={`sv-fullscreen-shell ${isLiveDarkScreen ? "sv-dark-live" : ""}`}
-      data-student-name={studentName || ""}
-      data-student-class={studentClass || ""}
-    >
+    <div className="sv-fullscreen-shell">
       <style>{FULLSCREEN_VIVA_CSS}</style>
 
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted
-        style={{
-          position: "fixed",
-          width: "1px",
-          height: "1px",
-          opacity: 0,
-          pointerEvents: "none",
-        }}
-      />
+      <div className="sv-fullscreen-inner">
+        {stepStage === "select_teacher" ? (
+          <div
+            style={{
+              background: "#0b1120",
+              border: "1px solid #1e293b",
+              borderRadius: "18px",
+              padding: "22px",
+              boxShadow: "0 10px 28px rgba(0, 0, 0, 0.35)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "12px",
+                marginBottom: "16px",
+              }}
+            >
+              <div>
+                <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 800, color: "#f8fafc" }}>
+                  Step 1: Select Your AI Teacher
+                </h2>
+                <p
+                  style={{
+                    margin: "4px 0 0",
+                    fontSize: "13px",
+                    color: "#94a3b8",
+                  }}
+                >
+                  {studentName ? `${studentName} • ` : ""}
+                  {studentClass || "Student"} — Pick an examiner first, then view available vivas
+                </p>
+              </div>
 
-      {/* SYSTEM CHECK POPUP */}
-      {checkPopupOpen && (
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {Object.entries(PITCH_PRESETS).map(([key, preset]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setPitchMode(key)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "999px",
+                      border:
+                        pitchMode === key
+                          ? "1px solid #60a5fa"
+                          : "1px solid #334155",
+                      background: pitchMode === key ? "#1d4ed8" : "#0f172a",
+                      color: "#f8fafc",
+                      fontWeight: 700,
+                      fontSize: "12px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+                gap: "12px",
+                marginBottom: "18px",
+              }}
+            >
+              {VIVA_ASSISTANTS.map((bot) => {
+                const active = bot.id === selectedAssistantId;
+                return (
+                  <div
+                    key={bot.id}
+                    onClick={() => setSelectedAssistantId(bot.id)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "12px",
+                      padding: "12px",
+                      borderRadius: "14px",
+                      border: active
+                        ? `2px solid ${bot.accent}`
+                        : "1px solid #1e293b",
+                      background: active ? "#111c33" : "#0f172a",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <AssistantAvatarCardArt
+                      assistant={bot}
+                      size={56}
+                      isSpeaking={active && isSpeaking}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 800, fontSize: "14px", color: "#f8fafc" }}>
+                        {bot.name}
+                      </div>
+                      <div style={{ fontSize: "11.5px", color: "#94a3b8" }}>
+                        {bot.badge}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedAssistantId(bot.id);
+                          speakSingleLine(
+                            `Hello, I am ${bot.name}. Ready to take your viva.`,
+                            null,
+                            bot,
+                            false
+                          );
+                        }}
+                        style={{
+                          marginTop: "6px",
+                          padding: "4px 9px",
+                          borderRadius: "8px",
+                          border: "1px solid #334155",
+                          background: "#1e293b",
+                          color: "#f8fafc",
+                          fontSize: "11px",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Test Voice
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setStepStage("available_vivas")}
+              style={{
+                padding: "11px 20px",
+                borderRadius: "10px",
+                border: "none",
+                background: "#2563eb",
+                color: "#ffffff",
+                fontWeight: 800,
+                fontSize: "13.5px",
+                cursor: "pointer",
+              }}
+            >
+              Continue to Available Vivas
+            </button>
+          </div>
+        ) : (
+          <div
+            style={{
+              background: "#0b1120",
+              border: "1px solid #1e293b",
+              borderRadius: "18px",
+              padding: "20px",
+              boxShadow: "0 10px 28px rgba(0, 0, 0, 0.35)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "12px",
+                marginBottom: "16px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  onClick={() => setStepStage("select_teacher")}
+                  style={{
+                    padding: "7px 12px",
+                    borderRadius: "10px",
+                    border: "1px solid #334155",
+                    background: "#0f172a",
+                    color: "#f8fafc",
+                    fontWeight: 700,
+                    fontSize: "12px",
+                    cursor: "pointer",
+                  }}
+                >
+                  Change Teacher
+                </button>
+                <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 800, color: "#f8fafc" }}>
+                  Available Vivas ({selectedAssistant.name})
+                </h2>
+              </div>
+
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {subjectOptions.map((subj) => (
+                  <button
+                    key={subj}
+                    type="button"
+                    onClick={() => setSelectedSubject(subj)}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "999px",
+                      border:
+                        selectedSubject === subj
+                          ? "1px solid #60a5fa"
+                          : "1px solid #334155",
+                      background:
+                        selectedSubject === subj ? "#2563eb" : "#0f172a",
+                      color: "#ffffff",
+                      fontWeight: 700,
+                      fontSize: "12px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {subj === "ALL" ? "All Subjects" : subj}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div
+                style={{
+                  marginBottom: "14px",
+                  padding: "10px 14px",
+                  borderRadius: "10px",
+                  background: "rgba(239, 68, 68, 0.16)",
+                  border: "1px solid #ef4444",
+                  color: "#fca5a5",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                }}
+              >
+                {errorMsg}
+              </div>
+            )}
+
+            {loading ? (
+              <div style={{ padding: "24px", color: "#94a3b8" }}>
+                Loading vivas...
+              </div>
+            ) : filteredVivas.length === 0 ? (
+              <div style={{ padding: "24px", color: "#94a3b8" }}>
+                No vivas available right now.
+              </div>
+            ) : (
+              <div className="sv-viva-grid">
+                {filteredVivas.map((vivaItem) => {
+                  const done =
+                    vivaItem.alreadyAttempted ||
+                    completedVivaIds.includes(String(vivaItem.id));
+                  const hindiViva = isHindiSubjectViva(vivaItem);
+
+                  return (
+                    <div
+                      key={vivaItem.id}
+                      style={{
+                        border: "1px solid #1e293b",
+                        borderRadius: "14px",
+                        padding: "16px",
+                        background: "#0f172a",
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "space-between",
+                        gap: "12px",
+                      }}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: "8px",
+                            marginBottom: "8px",
+                          }}
+                        >
+                          <span
+                            style={{
+                              padding: "4px 10px",
+                              borderRadius: "999px",
+                              background: hindiViva
+                                ? "rgba(245, 158, 11, 0.18)"
+                                : "rgba(59, 130, 246, 0.2)",
+                              color: hindiViva ? "#fcd34d" : "#93c5fd",
+                              fontSize: "11.5px",
+                              fontWeight: 700,
+                            }}
+                          >
+                            {vivaItem.subject}{" "}
+                            {hindiViva ? "• हिंदी" : ""}
+                          </span>
+
+                          <span
+                            style={{
+                              fontSize: "12px",
+                              fontWeight: 700,
+                              color: "#94a3b8",
+                            }}
+                          >
+                            {vivaItem.total_questions} Qs •{" "}
+                            {formatClock(vivaItem.durationSeconds)}
+                          </span>
+                        </div>
+
+                        <h3
+                          style={{
+                            margin: "0 0 6px",
+                            fontSize: "16px",
+                            fontWeight: 800,
+                            color: "#f8fafc",
+                          }}
+                        >
+                          {vivaItem.title}
+                        </h3>
+
+                        {vivaItem.description && (
+                          <p
+                            style={{
+                              margin: 0,
+                              fontSize: "12.5px",
+                              color: "#94a3b8",
+                              lineHeight: 1.45,
+                            }}
+                          >
+                            {vivaItem.description}
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={done || isGenerating}
+                        onClick={() => handleOpenSystemCheckPopup(vivaItem)}
+                        style={{
+                          width: "100%",
+                          padding: "10px 14px",
+                          borderRadius: "10px",
+                          border: "none",
+                          background: done ? "#334155" : "#2563eb",
+                          color: "#ffffff",
+                          fontWeight: 700,
+                          fontSize: "13px",
+                          cursor: done ? "not-allowed" : "pointer",
+                        }}
+                      >
+                        {done ? "Completed" : "Start Viva"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {checkPopupOpen && pendingStartViva && (
         <div
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(2, 6, 23, 0.8)",
+            background: "rgba(2, 6, 23, 0.82)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -1729,959 +2948,125 @@ function StudentViva({ userId, studentName, studentClass }) {
             style={{
               width: "100%",
               maxWidth: "430px",
-              background: "#ffffff",
-              color: "#0f172a",
-              borderRadius: "16px",
+              background: "#0f172a",
+              border: "1px solid #334155",
+              color: "#f8fafc",
+              borderRadius: "18px",
               padding: "22px",
-              boxShadow: "0 20px 50px rgba(0,0,0,0.45)",
-              boxSizing: "border-box",
+              boxShadow: "0 20px 45px rgba(0, 0, 0, 0.55)",
             }}
           >
-            <h2 style={{ margin: "0 0 6px", fontSize: "19px", fontWeight: 800 }}>
-              System Check
-            </h2>
-            <p style={{ margin: "0 0 16px", fontSize: "13px", color: "#475569" }}>
-              Checking internet, camera, and microphone before starting viva.
+            <h3 style={{ margin: "0 0 6px", fontSize: "18px", fontWeight: 800 }}>
+              System Readiness Check
+            </h3>
+            <p
+              style={{
+                margin: "0 0 14px",
+                fontSize: "13px",
+                color: "#94a3b8",
+              }}
+            >
+              Verify internet, camera, and microphone before starting{" "}
+              <strong style={{ color: "#f8fafc" }}>{pendingStartViva.title}</strong>.
             </p>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-              {[
-                { key: "internet", label: "Internet Connection" },
-                { key: "camera", label: "Camera ON" },
-                { key: "mic", label: "Microphone Allowed" },
-              ].map((row) => {
-                const st = checkSteps[row.key];
-                const isDone = st === "done";
-                const isFail = st === "fail";
-                return (
-                  <div
-                    key={row.key}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      padding: "11px 14px",
-                      borderRadius: "11px",
-                      background: isDone
-                        ? "#ecfdf5"
-                        : isFail
-                        ? "#fef2f2"
-                        : "#f8fafc",
-                      border: isDone
-                        ? "1px solid #6ee7b7"
-                        : isFail
-                        ? "1px solid #fca5a5"
-                        : "1px solid #e2e8f0",
-                      fontWeight: 700,
-                      fontSize: "14px",
-                    }}
-                  >
-                    <span>{row.label}</span>
-                    <span
-                      style={{
-                        color: isDone
-                          ? "#047857"
-                          : isFail
-                          ? "#b91c1c"
-                          : "#4f46e5",
-                      }}
-                    >
-                      {st === "checking"
-                        ? "Checking..."
-                        : `${renderCheckIcon(st)} ${
-                            isDone ? "Ready" : isFail ? "Failed" : ""
-                          }`}
-                    </span>
-                  </div>
-                );
-              })}
+            <div
+              style={{
+                display: "grid",
+                gap: "8px",
+                marginBottom: "14px",
+                fontSize: "13px",
+                color: "#cbd5e1",
+              }}
+            >
+              <div>
+                <strong>1. Internet:</strong> {checkSteps.internet}
+              </div>
+              <div>
+                <strong>2. Camera:</strong> {checkSteps.camera}
+              </div>
+              <div>
+                <strong>3. Microphone:</strong> {checkSteps.mic}
+              </div>
             </div>
 
             {checkPopupError && (
               <div
                 style={{
-                  marginTop: "12px",
+                  marginBottom: "12px",
+                  padding: "10px",
+                  borderRadius: "10px",
+                  background: "rgba(239, 68, 68, 0.16)",
+                  border: "1px solid #ef4444",
+                  color: "#fca5a5",
                   fontSize: "12.5px",
-                  fontWeight: 700,
-                  color: "#b91c1c",
+                  fontWeight: 600,
                 }}
               >
                 {checkPopupError}
               </div>
             )}
 
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: "10px",
-                marginTop: "18px",
-              }}
-            >
+            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
               <button
                 type="button"
-                onClick={() => setCheckPopupOpen(false)}
+                onClick={handleRunSequentialSystemCheck}
                 style={{
-                  padding: "9px 14px",
+                  flex: 1,
+                  padding: "10px 12px",
                   borderRadius: "10px",
-                  border: "1px solid #cbd5e1",
-                  background: "#ffffff",
+                  border: "1px solid #475569",
+                  background: "#1e293b",
+                  color: "#f8fafc",
                   fontWeight: 700,
                   cursor: "pointer",
                 }}
               >
-                Cancel
+                Run Check
               </button>
 
-              {!allChecksTicked ? (
-                <button
-                  type="button"
-                  onClick={runCheckPopupSequence}
-                  style={{
-                    padding: "9px 16px",
-                    borderRadius: "10px",
-                    border: "none",
-                    background: "#4f46e5",
-                    color: "#ffffff",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  Retry Check
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={launchVivaAfterPopup}
-                  style={{
-                    padding: "9px 18px",
-                    borderRadius: "10px",
-                    border: "none",
-                    background: "#059669",
-                    color: "#ffffff",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                  }}
-                >
-                  Confirm Start Viva →
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={!allChecksTicked || isGenerating}
+                onClick={handleConfirmPopupAndStart}
+                style={{
+                  flex: 1,
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  border: "none",
+                  background: allChecksTicked ? "#16a34a" : "#334155",
+                  color: "#ffffff",
+                  fontWeight: 700,
+                  cursor: allChecksTicked ? "pointer" : "not-allowed",
+                }}
+              >
+                {isGenerating ? "Starting..." : "Start Viva"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCheckPopupOpen(false);
+                  setPendingStartViva(null);
+                  stopCameraStream();
+                }}
+                style={{
+                  width: "100%",
+                  padding: "8px",
+                  borderRadius: "10px",
+                  border: "none",
+                  background: "transparent",
+                  color: "#94a3b8",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Close
+              </button>
             </div>
           </div>
         </div>
       )}
-
-      <div className="sv-fullscreen-inner">
-        {/* FULL DARK SCREEN: QUESTION, SCORE, USER ANSWER & BUTTONS */}
-        {isLiveDarkScreen ? (
-          <div
-            style={{
-              background: "#0c1224",
-              border: "1px solid #253c60",
-              borderRadius: "16px",
-              padding: "22px",
-              boxSizing: "border-box",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: "10px",
-                marginBottom: "16px",
-              }}
-            >
-              <span
-                style={{
-                  fontSize: "13px",
-                  fontWeight: 800,
-                  padding: "5px 12px",
-                  borderRadius: "999px",
-                  background: "#1e293b",
-                  color: "#93c5fd",
-                }}
-              >
-                Q.{displayedQuestionNum} / {activeViva.total_questions}
-              </span>
-
-              <span
-                style={{
-                  fontSize: "14px",
-                  fontWeight: 800,
-                  padding: "5px 14px",
-                  borderRadius: "999px",
-                  background: "#064e3b",
-                  color: "#6ee7b7",
-                }}
-              >
-                Score: {totalScoreSoFar} / {activeTotalMaxScore}
-              </span>
-            </div>
-
-            {proctorWarning && (
-              <div
-                style={{
-                  padding: "10px 14px",
-                  borderRadius: "10px",
-                  background: "#451a03",
-                  border: "1px solid #f59e0b",
-                  color: "#fde68a",
-                  fontSize: "13px",
-                  fontWeight: 700,
-                  marginBottom: "14px",
-                }}
-              >
-                {proctorWarning}
-              </div>
-            )}
-
-            <div
-              style={{
-                padding: "18px",
-                borderRadius: "12px",
-                background: "#111936",
-                border: "1px solid #26335e",
-                fontSize: "18px",
-                fontWeight: 700,
-                lineHeight: 1.5,
-                color: "#f8fafc",
-                marginBottom: "16px",
-              }}
-            >
-              {sessionDone
-                ? `All ${activeViva.total_questions} questions completed. Click Submit Viva.`
-                : isGenerating
-                ? "Checking answer..."
-                : `Q.${questionNumber}: ${currentQuestion}`}
-            </div>
-
-            {!sessionDone && (
-              <div>
-                <textarea
-                  rows={4}
-                  value={answerText}
-                  disabled={isGenerating || isSubmitting}
-                  onChange={(e) => {
-                    committedSpeechRef.current = e.target.value;
-                    setAnswerText(e.target.value);
-                  }}
-                  placeholder="Speak into mic or type your answer..."
-                  style={{
-                    width: "100%",
-                    boxSizing: "border-box",
-                    padding: "12px",
-                    borderRadius: "10px",
-                    border: "1px solid #334155",
-                    background: "#070b16",
-                    color: "#f8fafc",
-                    fontSize: "15px",
-                  }}
-                />
-                {liveTranscript && (
-                  <div
-                    style={{
-                      marginTop: "6px",
-                      fontSize: "12.5px",
-                      color: "#94a3b8",
-                    }}
-                  >
-                    {liveTranscript}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {vivaError && (
-              <div
-                style={{
-                  marginTop: "10px",
-                  fontSize: "13px",
-                  fontWeight: 700,
-                  color: "#fca5a5",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  gap: "10px",
-                }}
-              >
-                <span>{vivaError}</span>
-                {pendingNextRetry && (
-                  <button
-                    type="button"
-                    onClick={handleRetryNextQuestion}
-                    style={{
-                      padding: "6px 12px",
-                      borderRadius: "8px",
-                      border: "1px solid #f87171",
-                      background: "#7f1d1d",
-                      color: "#ffffff",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Retry Next
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "space-between",
-                gap: "10px",
-                marginTop: "16px",
-              }}
-            >
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                {!sessionDone && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isGenerating || isSubmitting || isSpeaking}
-                      onClick={() =>
-                        isListening ? stopListening() : startListening()
-                      }
-                      style={{
-                        padding: "10px 16px",
-                        borderRadius: "10px",
-                        border: "1px solid #334155",
-                        background: "#1e293b",
-                        color: "#f8fafc",
-                        fontWeight: 700,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {isListening ? "Stop Mic" : "Start Mic"}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={
-                        isGenerating || isSubmitting || !currentQuestion
-                      }
-                      onClick={() =>
-                        speakSingleLine(
-                          `Question ${questionNumber}: ${currentQuestion}`,
-                          startListening
-                        )
-                      }
-                      style={{
-                        padding: "10px 16px",
-                        borderRadius: "10px",
-                        border: "1px solid #334155",
-                        background: "#1e293b",
-                        color: "#f8fafc",
-                        fontWeight: 700,
-                        cursor: "pointer",
-                      }}
-                    >
-                      Speak Question
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                {!sessionDone ? (
-                  <button
-                    type="button"
-                    disabled={isGenerating || isSubmitting}
-                    onClick={handleSaveAndNextQuestion}
-                    style={{
-                      padding: "10px 20px",
-                      borderRadius: "10px",
-                      border: "none",
-                      background: "#4f46e5",
-                      color: "#ffffff",
-                      fontWeight: 800,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {isGenerating ? "Checking..." : "Save & Next"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => setShowSubmitConfirm(true)}
-                    style={{
-                      padding: "10px 20px",
-                      borderRadius: "10px",
-                      border: "none",
-                      background: "#059669",
-                      color: "#ffffff",
-                      fontWeight: 800,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {isSubmitting ? "Submitting..." : "Submit Viva"}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {showSubmitConfirm && (
-              <div
-                style={{
-                  marginTop: "14px",
-                  padding: "14px",
-                  borderRadius: "10px",
-                  background: "#111936",
-                  border: "1px solid #334155",
-                }}
-              >
-                <div style={{ fontWeight: 700, marginBottom: "8px" }}>
-                  Submit viva now?
-                </div>
-                <div style={{ display: "flex", gap: "8px" }}>
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() =>
-                      submitAllToBackend(activeViva, attemptId)
-                    }
-                    style={{
-                      padding: "8px 14px",
-                      borderRadius: "8px",
-                      border: "none",
-                      background: "#059669",
-                      color: "#ffffff",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Confirm Submit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowSubmitConfirm(false)}
-                    style={{
-                      padding: "8px 14px",
-                      borderRadius: "8px",
-                      border: "1px solid #475569",
-                      background: "#1e293b",
-                      color: "#f8fafc",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : submitSuccess && finalReport ? (
-          /* FINAL REPORT AFTER SUBMISSION */
-          <div
-            style={{
-              background: "#ffffff",
-              border: "1px solid #e2e8f0",
-              borderRadius: "14px",
-              padding: "20px",
-              boxSizing: "border-box",
-            }}
-          >
-            <h2 style={{ marginTop: 0, fontSize: "21px", fontWeight: 800 }}>
-              Viva Submitted Successfully
-            </h2>
-            <p style={{ fontSize: "15px" }}>
-              Total Score:{" "}
-              <strong>
-                {finalReport.totalScore ?? totalScoreSoFar} /{" "}
-                {finalReport.maxScore ?? activeTotalMaxScore}
-              </strong>
-            </p>
-            {finalReport.overallFeedback && (
-              <p style={{ color: "#334155" }}>{finalReport.overallFeedback}</p>
-            )}
-
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "10px",
-                marginTop: "14px",
-              }}
-            >
-              {qaPairs.map((item) => (
-                <div
-                  key={item.questionNumber}
-                  style={{
-                    padding: "12px 14px",
-                    borderRadius: "10px",
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                  }}
-                >
-                  <div style={{ fontWeight: 700 }}>
-                    Q.{item.questionNumber}: {item.question}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: "13px",
-                      color: "#334155",
-                      marginTop: "4px",
-                    }}
-                  >
-                    Answer: {item.answer}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: "12.5px",
-                      fontWeight: 700,
-                      marginTop: "4px",
-                    }}
-                  >
-                    Score: {item.evaluation?.score ?? 0} /{" "}
-                    {item.evaluation?.maxScore ?? activeQuestionMaxScore}
-                    {item.evaluation?.feedback
-                      ? ` • ${item.evaluation.feedback}`
-                      : ""}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={handleBackToList}
-              style={{
-                marginTop: "18px",
-                padding: "10px 18px",
-                borderRadius: "10px",
-                border: "none",
-                background: "#4f46e5",
-                color: "#ffffff",
-                fontWeight: 700,
-                cursor: "pointer",
-              }}
-            >
-              Back to Vivas
-            </button>
-          </div>
-        ) : (
-          /* SETUP & VIVA SELECTION */
-          <>
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: "12px",
-                padding: "16px 20px",
-                borderRadius: "14px",
-                background: "#ffffff",
-                border: "1px solid #e2e8f0",
-                marginBottom: "16px",
-              }}
-            >
-              <div>
-                <span
-                  style={{
-                    fontSize: "11px",
-                    fontWeight: 700,
-                    padding: "3px 10px",
-                    borderRadius: "999px",
-                    background: "#e0e7ff",
-                    color: "#3730a3",
-                  }}
-                >
-                  {!assistantStepDone
-                    ? "STEP 1 • SELECT YOUR VIVA TEACHER"
-                    : "STUDENT VIVA"}
-                </span>
-                <h1
-                  style={{
-                    margin: "6px 0 2px",
-                    fontSize: "21px",
-                    fontWeight: 800,
-                    color: "#0f172a",
-                  }}
-                >
-                  {!assistantStepDone
-                    ? "SELECT YOUR VIVA TEACHER"
-                    : "Available Viva Sessions"}
-                </h1>
-                <p style={{ margin: 0, fontSize: "13px", color: "#475569" }}>
-                  Examiner: {selectedAssistant.name} ({selectedAssistant.badge})
-                </p>
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  flexWrap: "wrap",
-                }}
-              >
-                <select
-                  aria-label="Voice Pitch"
-                  value={pitchMode}
-                  onChange={(e) => setPitchMode(e.target.value)}
-                  style={{
-                    padding: "8px 10px",
-                    borderRadius: "10px",
-                    border: "1px solid #cbd5e1",
-                    background: "#ffffff",
-                    fontWeight: 700,
-                    fontSize: "12.5px",
-                    cursor: "pointer",
-                  }}
-                >
-                  <option value="low">Low Pitch</option>
-                  <option value="normal">Normal Pitch</option>
-                  <option value="high">High Pitch</option>
-                </select>
-
-                {assistantStepDone && (
-                  <button
-                    type="button"
-                    onClick={() => setAssistantStepDone(false)}
-                    style={{
-                      padding: "8px 14px",
-                      borderRadius: "10px",
-                      border: "1px solid #cbd5e1",
-                      background: "#ffffff",
-                      fontWeight: 700,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Change Assistant
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setVoiceEnabled((v) => !v)}
-                  style={{
-                    padding: "8px 14px",
-                    borderRadius: "10px",
-                    border: "1px solid #cbd5e1",
-                    background: "#ffffff",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  {voiceEnabled ? "Voice On" : "Voice Muted"}
-                </button>
-              </div>
-            </div>
-
-            {errorMsg && (
-              <div
-                style={{
-                  padding: "12px 16px",
-                  borderRadius: "12px",
-                  background: "#fef2f2",
-                  border: "1px solid #fca5a5",
-                  color: "#991b1b",
-                  fontWeight: 700,
-                  marginBottom: "14px",
-                }}
-              >
-                {errorMsg}
-              </div>
-            )}
-
-            {!assistantStepDone ? (
-              <div
-                style={{
-                  width: "100%",
-                  maxWidth: "820px",
-                  margin: "0 auto",
-                  background: "#ffffff",
-                  border: "1px solid #e2e8f0",
-                  borderRadius: "16px",
-                  padding: "20px",
-                  boxSizing: "border-box",
-                }}
-              >
-                <h2
-                  style={{
-                    margin: "0 0 6px",
-                    fontSize: "19px",
-                    fontWeight: 800,
-                    color: "#0f172a",
-                  }}
-                >
-                  Choose the Viva Assistant
-                </h2>
-                <p
-                  style={{
-                    margin: "0 0 16px",
-                    fontSize: "13px",
-                    color: "#475569",
-                  }}
-                >
-                  Pick a male or female 3D examiner and test voice pitch.
-                </p>
-
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "12px",
-                  }}
-                >
-                  {VIVA_ASSISTANTS.map((bot) => {
-                    const isSelected = bot.id === selectedAssistantId;
-                    return (
-                      <div
-                        key={bot.id}
-                        onClick={() => setSelectedAssistantId(bot.id)}
-                        style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "12px",
-                          padding: "12px 16px",
-                          borderRadius: "14px",
-                          border: isSelected
-                            ? "2px solid #4f46e5"
-                            : "1px solid #e2e8f0",
-                          background: isSelected ? "#eef2ff" : "#f8fafc",
-                          cursor: "pointer",
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "14px",
-                          }}
-                        >
-                          <AssistantAvatarCardArt
-                            assistant={bot}
-                            size={72}
-                            isSpeaking={
-                              isSpeaking && selectedAssistantId === bot.id
-                            }
-                          />
-                          <div>
-                            <div
-                              style={{
-                                fontSize: "16px",
-                                fontWeight: 800,
-                                color: "#0f172a",
-                              }}
-                            >
-                              {bot.name}
-                            </div>
-                            <div
-                              style={{
-                                fontSize: "12.5px",
-                                color: "#475569",
-                                marginTop: "2px",
-                              }}
-                            >
-                              {bot.badge} •{" "}
-                              {bot.gender === "male"
-                                ? "Male Voice"
-                                : "Female Voice"}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "8px",
-                          }}
-                        >
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedAssistantId(bot.id);
-                              speakSingleLine(
-                                `Hello, I am ${bot.name}. Let's begin your viva.`,
-                                null,
-                                bot
-                              );
-                            }}
-                            style={{
-                              padding: "7px 12px",
-                              borderRadius: "9px",
-                              border: "1px solid #cbd5e1",
-                              background: "#ffffff",
-                              fontWeight: 700,
-                              fontSize: "12px",
-                              cursor: "pointer",
-                            }}
-                          >
-                            Test Voice
-                          </button>
-                          <span
-                            style={{
-                              padding: "6px 12px",
-                              borderRadius: "999px",
-                              fontSize: "12px",
-                              fontWeight: 700,
-                              background: isSelected ? "#4f46e5" : "#e2e8f0",
-                              color: isSelected ? "#ffffff" : "#334155",
-                            }}
-                          >
-                            {isSelected ? "Selected" : "Choose"}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div style={{ marginTop: "18px", textAlign: "right" }}>
-                  <button
-                    type="button"
-                    onClick={() => setAssistantStepDone(true)}
-                    style={{
-                      padding: "11px 22px",
-                      borderRadius: "10px",
-                      border: "none",
-                      background: "#4f46e5",
-                      color: "#ffffff",
-                      fontWeight: 800,
-                      fontSize: "14px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    Continue with {selectedAssistant.name} →
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div>
-                <div
-                  style={{
-                    display: "flex",
-                    gap: "8px",
-                    flexWrap: "wrap",
-                    marginBottom: "14px",
-                  }}
-                >
-                  {subjects.map((subj) => (
-                    <button
-                      key={subj}
-                      type="button"
-                      onClick={() => setSelectedSubject(subj)}
-                      style={{
-                        padding: "8px 14px",
-                        borderRadius: "10px",
-                        border: "1px solid #cbd5e1",
-                        background:
-                          selectedSubject === subj ? "#4f46e5" : "#ffffff",
-                        color:
-                          selectedSubject === subj ? "#ffffff" : "#0f172a",
-                        fontWeight: 700,
-                        cursor: "pointer",
-                      }}
-                    >
-                      {subj === "ALL" ? "All Subjects" : subj}
-                    </button>
-                  ))}
-                </div>
-
-                {loading ? (
-                  <div
-                    style={{
-                      padding: "20px",
-                      background: "#ffffff",
-                      borderRadius: "14px",
-                    }}
-                  >
-                    Loading vivas...
-                  </div>
-                ) : filteredVivas.length === 0 ? (
-                  <div
-                    style={{
-                      padding: "20px",
-                      background: "#ffffff",
-                      borderRadius: "14px",
-                    }}
-                  >
-                    No vivas available.
-                  </div>
-                ) : (
-                  <div className="sv-viva-grid">
-                    {filteredVivas.map((v) => {
-                      const isDone =
-                        v.alreadyAttempted ||
-                        completedVivaIds.includes(String(v.id));
-
-                      return (
-                        <div
-                          key={v.id}
-                          style={{
-                            padding: "18px",
-                            borderRadius: "14px",
-                            background: "#ffffff",
-                            border: "1px solid #e2e8f0",
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              fontSize: "12px",
-                            }}
-                          >
-                            <strong>{v.subject}</strong>
-                            <span>{v.difficulty}</span>
-                          </div>
-                          <h3
-                            style={{
-                              margin: "10px 0 6px",
-                              fontSize: "17px",
-                              fontWeight: 800,
-                            }}
-                          >
-                            {v.title}
-                          </h3>
-                          <p
-                            style={{
-                              margin: "0 0 12px",
-                              fontSize: "13px",
-                              color: "#475569",
-                            }}
-                          >
-                            {v.description ||
-                              `${v.total_questions} Questions • Max ${v.totalMaxScore} Marks`}
-                          </p>
-                          <button
-                            type="button"
-                            disabled={isDone || isGenerating}
-                            onClick={() => openCheckPopupForViva(v)}
-                            style={{
-                              width: "100%",
-                              padding: "10px 14px",
-                              borderRadius: "10px",
-                              border: "none",
-                              background: isDone ? "#cbd5e1" : "#4f46e5",
-                              color: "#ffffff",
-                              fontWeight: 700,
-                              cursor: isDone ? "not-allowed" : "pointer",
-                            }}
-                          >
-                            {isDone ? "Completed" : "Start Viva"}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-      </div>
     </div>
   );
 }

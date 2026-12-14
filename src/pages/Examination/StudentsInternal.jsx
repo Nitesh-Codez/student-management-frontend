@@ -424,7 +424,7 @@ const StudentInternal = () => {
                         color: debared ? "#991b1b" : "#334155"
                       }}
                     >
-                      Assignment / Task
+                      Assignment + Online Asssesment
                     </span>
                     <span
                       style={{
