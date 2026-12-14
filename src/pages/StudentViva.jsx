@@ -280,7 +280,7 @@ const buildTeacherEvalSpeech = (
     (evalData?.isCorrect === true || evalData?.is_correct === true || ratio >= 0.6);
 
   if (isHindiMode) {
-    const scoreLine = `${score} में से ${maxQ} अंक।`;
+    const scoreLine = `${maxQ} में से ${score} अंक।`;
     if (isStrong) {
       const praise =
         backendText || pickVariedPhrase(GOOD_PRAISE_HI, questionNumber);
