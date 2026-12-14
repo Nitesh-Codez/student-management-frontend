@@ -859,27 +859,159 @@ function StudentViva({ userId, studentName, studentClass }) {
     }
   }, []);
 
-  const captureAndUploadSnapshot = useCallback(async () => {
+ const tabSwitchCountRef = useRef(0);
+
+const isCanvasMostlyBlack = (ctx, width, height) => {
+  try {
+    const sampleSize = 24;
+    const stepX = Math.max(1, Math.floor(width / sampleSize));
+    const stepY = Math.max(1, Math.floor(height / sampleSize));
+    const data = ctx.getImageData(0, 0, width, height).data;
+
+    let darkPixels = 0;
+    let total = 0;
+
+    for (let y = 0; y < height; y += stepY) {
+      for (let x = 0; x < width; x += stepX) {
+        const idx = (y * width + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (luma < 15) darkPixels++;
+        total++;
+      }
+    }
+
+    return total > 0 && darkPixels / total > 0.92;
+  } catch {
+    return false;
+  }
+};
+
+const isFrameBlankOrBlack = (ctx, width, height) => {
+  if (isCanvasMostlyBlack(ctx, width, height)) {
+    return true;
+  }
+
+  try {
+    const sampleSize = 32;
+    const stepX = Math.max(1, Math.floor(width / sampleSize));
+    const stepY = Math.max(1, Math.floor(height / sampleSize));
+    const imgData = ctx.getImageData(0, 0, width, height).data;
+
+    let totalLuma = 0;
+    let count = 0;
+    const lumas = [];
+
+    for (let y = 0; y < height; y += stepY) {
+      for (let x = 0; x < width; x += stepX) {
+        const idx = (y * width + x) * 4;
+        const r = imgData[idx];
+        const g = imgData[idx + 1];
+        const b = imgData[idx + 2];
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        totalLuma += luma;
+        lumas.push(luma);
+        count++;
+      }
+    }
+
+    if (!count) return true;
+    const avgLuma = totalLuma / count;
+    if (avgLuma < 14) return true;
+
+    let varianceSum = 0;
+    for (let i = 0; i < lumas.length; i++) {
+      const diff = lumas[i] - avgLuma;
+      varianceSum += diff * diff;
+    }
+    const stdDev = Math.sqrt(varianceSum / lumas.length);
+
+    return stdDev < 5;
+  } catch {
+    return false;
+  }
+};
+
+const captureAndUploadSnapshot = useCallback(
+  async (proctorMeta = {}) => {
     if (photosCapturedRef.current >= activeTargetPhotos) return;
+
     const videoEl = videoRef.current;
     const currentAttId = activeAttemptRef.current;
     const studentId = resolveStudentId();
 
-    if (!videoEl || videoEl.readyState < 2 || !currentAttId || !studentId) return;
+    if (!videoEl || videoEl.readyState < 2 || !currentAttId || !studentId) {
+      return;
+    }
+
+    const rawW = videoEl.videoWidth || 640;
+    const rawH = videoEl.videoHeight || 480;
+    if (!rawW || !rawH) return;
+
+    // Cloud storage bachane ke liye max width 480px par compress karein
+    const maxWidth = 480;
+    const scale = rawW > maxWidth ? maxWidth / rawW : 1;
+    const width = Math.round(rawW * scale);
+    const height = Math.round(rawH * scale);
 
     if (!canvasRef.current) {
       canvasRef.current = document.createElement("canvas");
     }
     const canvas = canvasRef.current;
-    canvas.width = videoEl.videoWidth || 480;
-    canvas.height = videoEl.videoHeight || 360;
-    const ctx = canvas.getContext("2d");
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
 
-    ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-    const imageBase64 = canvas.toDataURL("image/jpeg", 0.72);
+    ctx.drawImage(videoEl, 0, 0, width, height);
+
+    // Black / blank frame skip karein (400ms baad 1 retry)
+    let isBlank = isFrameBlankOrBlack(ctx, width, height);
+
+    if (isBlank) {
+      await new Promise((r) => setTimeout(r, 400));
+      ctx.drawImage(videoEl, 0, 0, width, height);
+      isBlank = isFrameBlankOrBlack(ctx, width, height);
+
+      if (isBlank) return;
+    }
+
+    // Compressed JPEG (0.55 quality) taaki Supabase storage jaldi na bhare
+    const imageBase64 = canvas.toDataURL("image/jpeg", 0.55);
+    if (!imageBase64 || !imageBase64.startsWith("data:image/jpeg;base64,")) {
+      return;
+    }
 
     photosCapturedRef.current += 1;
+
+    const videoTrack = streamRef.current?.getVideoTracks?.()?.[0];
+    const audioTrack = streamRef.current?.getAudioTracks?.()?.[0];
+
+    const cheatingDetails = {
+      reason: proctorMeta.reason || "minute_slot_check",
+      tabSwitchCount:
+        proctorMeta.tabSwitchCount ??
+        tabSwitchCountRef?.current ??
+        0,
+      isTabHidden: document.hidden,
+      isFullscreen: Boolean(document.fullscreenElement),
+      cameraLive: Boolean(
+        videoTrack &&
+          videoTrack.readyState === "live" &&
+          videoTrack.enabled &&
+          !videoTrack.muted
+      ),
+      micActive: Boolean(
+        audioTrack &&
+          audioTrack.readyState === "live" &&
+          audioTrack.enabled &&
+          !audioTrack.muted
+      ),
+      capturedAt: new Date().toISOString(),
+    };
 
     try {
       await api.post(`/api/student/viva/attempt/${currentAttId}/snapshot`, {
@@ -887,61 +1019,91 @@ function StudentViva({ userId, studentName, studentClass }) {
         student_id: studentId,
         questionNumber: questionNumRef.current,
         imageBase64,
+        proctorDetails: cheatingDetails,
+        cheatingDetails,
       });
     } catch {
       // silent background snapshot upload
     }
-  }, [activeTargetPhotos, resolveStudentId]);
+  },
+  [activeTargetPhotos, resolveStudentId]
+);
 
-  useEffect(() => {
-    if (
-      !activeViva ||
-      !attemptId ||
-      sessionDone ||
-      submitSuccess ||
-      terminatedByProctor
-    ) {
-      stopCameraStream();
-      return;
+useEffect(() => {
+  if (
+    !activeViva ||
+    !attemptId ||
+    sessionDone ||
+    submitSuccess ||
+    terminatedByProctor
+  ) {
+    stopCameraStream();
+    return;
+  }
+
+  let cancelled = false;
+  let initialTimeoutId = null;
+  let secondShotTimeoutId = null;
+  let minuteIntervalId = null;
+
+  const maxPhotos = Number(activeTargetPhotos) || 20;
+
+  const runTwoPhotoMinuteSlot = () => {
+    if (cancelled || photosCapturedRef.current >= maxPhotos) return;
+
+    // 1st photo in this 1-minute slot
+    captureAndUploadSnapshot({
+      reason: "minute_slot_photo_1",
+      tabSwitchCount: tabSwitchCountRef.current,
+    });
+
+    if (secondShotTimeoutId) {
+      clearTimeout(secondShotTimeoutId);
     }
 
-    let cancelled = false;
-    let photoIntervalId = null;
+    // 2nd photo ~25s later in the same 1-minute slot
+    secondShotTimeoutId = setTimeout(() => {
+      if (cancelled || photosCapturedRef.current >= maxPhotos) return;
 
-    const startSnapshots = async () => {
-      const camOk = await attachCameraStream();
-      if (!camOk || cancelled) return;
+      captureAndUploadSnapshot({
+        reason: "minute_slot_photo_2",
+        tabSwitchCount: tabSwitchCountRef.current,
+      });
+    }, 25000);
+  };
 
-      setTimeout(() => {
-        if (!cancelled) captureAndUploadSnapshot();
-      }, 2000);
+  const startSnapshots = async () => {
+    const camOk = await attachCameraStream();
+    if (!camOk || cancelled) return;
 
-      photoIntervalId = setInterval(() => {
-        if (!cancelled && photosCapturedRef.current < activeTargetPhotos) {
-          captureAndUploadSnapshot();
-        }
-      }, 40000);
-    };
+    initialTimeoutId = setTimeout(() => {
+      if (!cancelled) {
+        runTwoPhotoMinuteSlot();
+        minuteIntervalId = setInterval(runTwoPhotoMinuteSlot, 60000);
+      }
+    }, 2000);
+  };
 
-    startSnapshots();
+  startSnapshots();
 
-    return () => {
-      cancelled = true;
-      if (photoIntervalId) clearInterval(photoIntervalId);
-      stopCameraStream();
-    };
-  }, [
-    activeViva,
-    attemptId,
-    activeTargetPhotos,
-    sessionDone,
-    submitSuccess,
-    terminatedByProctor,
-    attachCameraStream,
-    stopCameraStream,
-    captureAndUploadSnapshot,
-  ]);
-
+  return () => {
+    cancelled = true;
+    if (initialTimeoutId) clearTimeout(initialTimeoutId);
+    if (secondShotTimeoutId) clearTimeout(secondShotTimeoutId);
+    if (minuteIntervalId) clearInterval(minuteIntervalId);
+    stopCameraStream();
+  };
+}, [
+  activeViva,
+  attemptId,
+  activeTargetPhotos,
+  sessionDone,
+  submitSuccess,
+  terminatedByProctor,
+  attachCameraStream,
+  stopCameraStream,
+  captureAndUploadSnapshot,
+]);
   const stopListening = useCallback(() => {
     shouldListenRef.current = false;
     if (recognitionRef.current) {
