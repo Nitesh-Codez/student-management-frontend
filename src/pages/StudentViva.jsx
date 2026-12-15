@@ -872,7 +872,7 @@ function StudentViva({ userId, studentName, studentClass }) {
     }
   }, []);
 
- const tabSwitchCountRef = useRef(0);
+const tabSwitchCountRef = useRef(0);
 
 const isCanvasMostlyBlack = (ctx, width, height) => {
   try {
@@ -949,7 +949,18 @@ const isFrameBlankOrBlack = (ctx, width, height) => {
 
 const captureAndUploadSnapshot = useCallback(
   async (proctorMeta = {}) => {
-    if (photosCapturedRef.current >= activeTargetPhotos) return;
+    const durationMins = Number(
+      activeVivaRef.current?.duration_minutes ??
+        activeVivaRef.current?.duration ??
+        15
+    );
+    const minTenTarget = Math.max(10, Number(activeTargetPhotos) || 10);
+    const effectiveMaxPhotos = Math.max(
+      minTenTarget,
+      Math.ceil((Math.max(1, durationMins) * 60) / 20)
+    );
+
+    if (photosCapturedRef.current >= effectiveMaxPhotos) return;
 
     const videoEl = videoRef.current;
     const currentAttId = activeAttemptRef.current;
@@ -1004,7 +1015,7 @@ const captureAndUploadSnapshot = useCallback(
     const audioTrack = streamRef.current?.getAudioTracks?.()?.[0];
 
     const cheatingDetails = {
-      reason: proctorMeta.reason || "minute_slot_check",
+      reason: proctorMeta.reason || "interval_20s_check",
       tabSwitchCount:
         proctorMeta.tabSwitchCount ??
         tabSwitchCountRef?.current ??
@@ -1058,11 +1069,14 @@ useEffect(() => {
   let initialTimeoutId = null;
   let photoIntervalId = null;
 
-  // Viva duration ke hisaab se max photos (har 20 sec me 1 photo poori viva bhar)
-  const durationMins = Number(activeViva?.duration_minutes || activeViva?.duration || 15);
+  // Minimum 10 photos aur viva duration ke hisaab se har 20 sec me 1 photo
+  const durationMins = Number(
+    activeViva?.duration_minutes ?? activeViva?.duration ?? 15
+  );
+  const minTenTarget = Math.max(10, Number(activeTargetPhotos) || 10);
   const maxSessionPhotos = Math.max(
-    Number(activeTargetPhotos) || 0,
-    Math.ceil((durationMins * 60) / 20)
+    minTenTarget,
+    Math.ceil((Math.max(1, durationMins) * 60) / 20)
   );
 
   const startSnapshots = async () => {
@@ -1109,7 +1123,6 @@ useEffect(() => {
   stopCameraStream,
   captureAndUploadSnapshot,
 ]);
-
   const stopListening = useCallback(() => {
     shouldListenRef.current = false;
     if (recognitionRef.current) {
