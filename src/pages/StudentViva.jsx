@@ -887,16 +887,14 @@ const isCanvasMostlyBlack = (ctx, width, height) => {
     for (let y = 0; y < height; y += stepY) {
       for (let x = 0; x < width; x += stepX) {
         const idx = (y * width + x) * 4;
-        const r = data[idx];
-        const g = data[idx + 1];
-        const b = data[idx + 2];
-        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (luma < 15) darkPixels++;
+        const luma =
+          0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        if (luma < 10) darkPixels++;
         total++;
       }
     }
 
-    return total > 0 && darkPixels / total > 0.92;
+    return total > 0 && darkPixels / total > 0.96;
   } catch {
     return false;
   }
@@ -920,10 +918,10 @@ const isFrameBlankOrBlack = (ctx, width, height) => {
     for (let y = 0; y < height; y += stepY) {
       for (let x = 0; x < width; x += stepX) {
         const idx = (y * width + x) * 4;
-        const r = imgData[idx];
-        const g = imgData[idx + 1];
-        const b = imgData[idx + 2];
-        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        const luma =
+          0.299 * imgData[idx] +
+          0.587 * imgData[idx + 1] +
+          0.114 * imgData[idx + 2];
         totalLuma += luma;
         lumas.push(luma);
         count++;
@@ -932,7 +930,7 @@ const isFrameBlankOrBlack = (ctx, width, height) => {
 
     if (!count) return true;
     const avgLuma = totalLuma / count;
-    if (avgLuma < 14) return true;
+    if (avgLuma < 7) return true;
 
     let varianceSum = 0;
     for (let i = 0; i < lumas.length; i++) {
@@ -941,7 +939,7 @@ const isFrameBlankOrBlack = (ctx, width, height) => {
     }
     const stdDev = Math.sqrt(varianceSum / lumas.length);
 
-    return stdDev < 5;
+    return stdDev < 2.2;
   } catch {
     return false;
   }
@@ -962,19 +960,18 @@ const captureAndUploadSnapshot = useCallback(
 
     if (photosCapturedRef.current >= effectiveMaxPhotos) return;
 
-    const videoEl = videoRef.current;
     const currentAttId = activeAttemptRef.current;
     const studentId = resolveStudentId();
+    if (!currentAttId || !studentId) return;
 
-    if (!videoEl || videoEl.readyState < 2 || !currentAttId || !studentId) {
+    const videoEl = videoRef.current;
+    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
+      await attachCameraStream();
       return;
     }
 
-    const rawW = videoEl.videoWidth || 640;
-    const rawH = videoEl.videoHeight || 480;
-    if (!rawW || !rawH) return;
-
-    // Cloud storage bachane ke liye max width 480px par compress karein
+    const rawW = videoEl.videoWidth;
+    const rawH = videoEl.videoHeight;
     const maxWidth = 480;
     const scale = rawW > maxWidth ? maxWidth / rawW : 1;
     const width = Math.round(rawW * scale);
@@ -992,18 +989,14 @@ const captureAndUploadSnapshot = useCallback(
 
     ctx.drawImage(videoEl, 0, 0, width, height);
 
-    // Black / blank frame skip karein (400ms baad 1 retry)
     let isBlank = isFrameBlankOrBlack(ctx, width, height);
-
     if (isBlank) {
       await new Promise((r) => setTimeout(r, 400));
       ctx.drawImage(videoEl, 0, 0, width, height);
       isBlank = isFrameBlankOrBlack(ctx, width, height);
-
       if (isBlank) return;
     }
 
-    // Compressed JPEG (0.55 quality) taaki Supabase storage jaldi na bhare
     const imageBase64 = canvas.toDataURL("image/jpeg", 0.55);
     if (!imageBase64 || !imageBase64.startsWith("data:image/jpeg;base64,")) {
       return;
@@ -1017,9 +1010,7 @@ const captureAndUploadSnapshot = useCallback(
     const cheatingDetails = {
       reason: proctorMeta.reason || "interval_20s_check",
       tabSwitchCount:
-        proctorMeta.tabSwitchCount ??
-        tabSwitchCountRef?.current ??
-        0,
+        proctorMeta.tabSwitchCount ?? tabSwitchCountRef.current ?? 0,
       isTabHidden: document.hidden,
       isFullscreen: Boolean(document.fullscreenElement),
       cameraLive: Boolean(
@@ -1050,7 +1041,7 @@ const captureAndUploadSnapshot = useCallback(
       // silent background snapshot upload
     }
   },
-  [activeTargetPhotos, resolveStudentId]
+  [activeTargetPhotos, resolveStudentId, attachCameraStream]
 );
 
 useEffect(() => {
@@ -1069,7 +1060,6 @@ useEffect(() => {
   let initialTimeoutId = null;
   let photoIntervalId = null;
 
-  // Minimum 10 photos aur viva duration ke hisaab se har 20 sec me 1 photo
   const durationMins = Number(
     activeViva?.duration_minutes ?? activeViva?.duration ?? 15
   );
@@ -1083,7 +1073,6 @@ useEffect(() => {
     const camOk = await attachCameraStream();
     if (!camOk || cancelled) return;
 
-    // Viva start hone ke 3 sec baad pehli photo
     initialTimeoutId = setTimeout(() => {
       if (!cancelled && photosCapturedRef.current < maxSessionPhotos) {
         captureAndUploadSnapshot({
@@ -1093,7 +1082,6 @@ useEffect(() => {
       }
     }, 3000);
 
-    // Jab tak viva chal rahi hai, har 20 second me 1 photo
     photoIntervalId = setInterval(() => {
       if (!cancelled && photosCapturedRef.current < maxSessionPhotos) {
         captureAndUploadSnapshot({

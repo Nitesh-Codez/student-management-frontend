@@ -25,6 +25,7 @@ import {
   MessageSquareText,
 } from "lucide-react";
 import api from "../services/api";
+import { jsPDF } from "jspdf";
 
 const SUBJECTS_BY_CLASS = {
   "5th": ["Maths", "English", "Hindi", "EVS", "English Communication"],
@@ -316,12 +317,12 @@ const STYLES = {
     outline: "none",
     cursor: "pointer",
   },
-  modalBackdrop: {
-    position: "fixed",
-    inset: 0,
-    zIndex: 50,
-    backgroundColor: "rgba(15, 23, 42, 0.48)",
-    backdropFilter: "blur(3px)",
+ modalBackdrop: {
+  position: "fixed",
+  inset: 0,
+  zIndex: 50,
+  backgroundColor: "rgba(15, 23, 42, 0.35)",
+  backdropFilter: "none",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -638,6 +639,34 @@ function AdminViva() {
   const [selectedAttempt, setSelectedAttempt] = useState(null);
   const [lightboxSnapshot, setLightboxSnapshot] = useState(null);
   const [deletingSnapshotsAttemptId, setDeletingSnapshotsAttemptId] = useState(null);
+
+  // Review decisions and report-photo selections are stored per admin browser.
+  // The backend does not currently expose endpoints for these review fields.
+  const [reviewDecisions, setReviewDecisions] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("adminVivaReviewDecisions") || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const [reportPhotoSelections, setReportPhotoSelections] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("adminVivaReportPhotoSelections") || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState([]);
+  const [attemptListFilter, setAttemptListFilter] = useState("ALL");
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem("adminVivaReviewDecisions", JSON.stringify(reviewDecisions));
+  }, [reviewDecisions]);
+
+  useEffect(() => {
+    localStorage.setItem("adminVivaReportPhotoSelections", JSON.stringify(reportPhotoSelections));
+  }, [reportPhotoSelections]);
 
   const availableSubjectsForFormClass = useMemo(
     () => SUBJECTS_BY_CLASS[formData.class_name] || [],
@@ -1352,6 +1381,196 @@ function AdminViva() {
       );
     } finally {
       setDeletingSnapshotsAttemptId(null);
+    }
+  };
+
+
+  const getAttemptReviewKey = (attempt) => String(attempt?.id ?? "");
+
+  const setAttemptReviewDecision = (attempt, decision) => {
+    const key = getAttemptReviewKey(attempt);
+    if (!key) return;
+    setReviewDecisions((prev) => ({ ...prev, [key]: decision }));
+  };
+
+  const toggleReportPhotoSelection = (attempt, snapshot) => {
+    const attemptKey = getAttemptReviewKey(attempt);
+    const photoKey = String(snapshot?.id ?? snapshot?.storage_path ?? snapshot?.public_url ?? "");
+    if (!attemptKey || !photoKey) return;
+
+    setSelectedPhotoIds((prev) =>
+      prev.includes(photoKey)
+        ? prev.filter((id) => id !== photoKey)
+        : [...prev, photoKey]
+    );
+  };
+
+  const moveSelectedPhotosToReport = (attempt) => {
+    const attemptKey = getAttemptReviewKey(attempt);
+    if (!attemptKey || selectedPhotoIds.length === 0) {
+      showToast("error", "Select at least one screenshot first.");
+      return;
+    }
+
+    const selected = (attempt.snapshots || [])
+      .filter((snap) =>
+        selectedPhotoIds.includes(
+          String(snap?.id ?? snap?.storage_path ?? snap?.public_url ?? "")
+        )
+      )
+      .map((snap) => String(snap?.id ?? snap?.storage_path ?? snap?.public_url ?? ""));
+
+    setReportPhotoSelections((prev) => ({
+      ...prev,
+      [attemptKey]: Array.from(new Set([...(prev[attemptKey] || []), ...selected])),
+    }));
+    setSelectedPhotoIds([]);
+    showToast("success", `${selected.length} screenshot(s) added to this student's report.`);
+  };
+
+  const downloadClassWiseReport = async () => {
+    if (!resultsList.length || !resultsViva) {
+      showToast("error", "No student results are available to download.");
+      return;
+    }
+
+    setDownloadingPdf(true);
+    try {
+      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 14;
+      const contentWidth = pageWidth - margin * 2;
+      let y = margin;
+      let hasContent = false;
+
+      const addPageIfNeeded = (needed = 12) => {
+        if (y + needed > pageHeight - margin) {
+          doc.addPage();
+          y = margin;
+        }
+      };
+      const addWrapped = (text, options = {}) => {
+        const { bold = false, fontSize = 9, indent = 0, gap = 2 } = options;
+        doc.setFont("helvetica", bold ? "bold" : "normal");
+        doc.setFontSize(fontSize);
+        const lines = doc.splitTextToSize(String(text ?? "—"), contentWidth - indent);
+        const lineHeight = fontSize * 0.42;
+        addPageIfNeeded(lines.length * lineHeight + gap);
+        doc.text(lines, margin + indent, y);
+        y += lines.length * lineHeight + gap;
+      };
+      const addSectionTitle = (text) => {
+        addPageIfNeeded(12);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(11);
+        doc.text(text, margin, y);
+        y += 7;
+      };
+      const toDataUrl = async (url) => {
+        if (!url) return null;
+        const response = await fetch(url, { mode: "cors", credentials: "omit" });
+        if (!response.ok) throw new Error(`Image request failed (${response.status})`);
+        const blob = await response.blob();
+        return await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      };
+      const getImageSize = (dataUrl) => new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve({ width: image.naturalWidth || 4, height: image.naturalHeight || 3 });
+        image.onerror = () => resolve({ width: 4, height: 3 });
+        image.src = dataUrl;
+      });
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(17);
+      doc.text(`Student Viva Reports — Class ${resultsViva.class_name || ""}`, margin, y);
+      y += 8;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.text(`${resultsViva.title || "Viva"} | ${resultsViva.subject || ""} | Generated ${new Date().toLocaleString("en-IN")}`, margin, y);
+      y += 6;
+      doc.text(`Total attempts: ${resultsList.length}    Cheating marked: ${resultsList.filter(a => (reviewDecisions[getAttemptReviewKey(a)] || "Pending") === "Cheating").length}`, margin, y);
+      y += 10;
+
+      for (let index = 0; index < resultsList.length; index += 1) {
+        const attempt = resultsList[index];
+        if (index > 0) {
+          doc.addPage();
+          y = margin;
+        }
+        const attemptKey = getAttemptReviewKey(attempt);
+        const decision = reviewDecisions[attemptKey] || "Pending";
+        const includedIds = reportPhotoSelections[attemptKey] || [];
+        const includedPhotos = (attempt.snapshots || []).filter((snap) =>
+          includedIds.includes(String(snap?.id ?? snap?.storage_path ?? snap?.public_url ?? ""))
+        );
+        const studentName = attempt.student_name || attempt.name || `Student #${attempt.student_id || index + 1}`;
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(14);
+        doc.text(`${index + 1}. ${studentName}`, margin, y);
+        y += 8;
+        addWrapped(`Class: ${attempt.class_name || resultsViva.class_name || "—"}    Subject: ${resultsViva.subject || "—"}`);
+        addWrapped(`Attempt ID: ${attempt.id}    Score: ${attempt.total_score || 0}    Status: ${attempt.status || "In Progress"}`);
+        addWrapped(`Admin review: ${decision}    Started: ${formatDateTime(attempt.started_at)}`);
+
+        addSectionTitle("Questions & Student Answers");
+        if (!(attempt.answers || []).length) {
+          addWrapped("No answers recorded.");
+        } else {
+          for (let q = 0; q < attempt.answers.length; q += 1) {
+            const answer = attempt.answers[q];
+            addWrapped(`Q${answer.question_number || q + 1}. ${answer.question || "Question"}`, { bold: true, fontSize: 9 });
+            addWrapped(`Student answer: ${answer.student_answer || "No answer provided"}`, { indent: 3 });
+            addWrapped(`Score: ${answer.score ?? "—"} / ${answer.max_score ?? "—"}${answer.feedback ? ` | Feedback: ${answer.feedback}` : ""}`, { indent: 3, fontSize: 8 });
+          }
+        }
+
+        addSectionTitle(`Selected Proctor Photos (${includedPhotos.length})`);
+        if (!includedPhotos.length) {
+          addWrapped("No photos selected for this student's report.");
+        } else {
+          for (let photoIndex = 0; photoIndex < includedPhotos.length; photoIndex += 1) {
+            const photo = includedPhotos[photoIndex];
+            try {
+              const dataUrl = await toDataUrl(photo.public_url);
+              if (!dataUrl) throw new Error("No photo URL");
+              const size = await getImageSize(dataUrl);
+              const boxWidth = 82;
+              const boxHeight = 58;
+              addPageIfNeeded(boxHeight + 13);
+              const ratio = Math.min(boxWidth / size.width, boxHeight / size.height);
+              const imageWidth = size.width * ratio;
+              const imageHeight = size.height * ratio;
+              const x = margin;
+              const format = dataUrl.startsWith("data:image/png") ? "PNG" : "JPEG";
+              doc.addImage(dataUrl, format, x, y, imageWidth, imageHeight);
+              doc.setFont("helvetica", "normal");
+              doc.setFontSize(7.5);
+              doc.text(`${photo.question_number ? `Question ${photo.question_number}` : `Photo ${photoIndex + 1}`} | ${formatDateTime(photo.created_at)}`, x, y + imageHeight + 4);
+              y += imageHeight + 12;
+            } catch (photoError) {
+              addWrapped(`Photo ${photoIndex + 1} could not be embedded. Check image URL/CORS access.`, { fontSize: 8 });
+            }
+          }
+        }
+        hasContent = true;
+      }
+
+      if (!hasContent) addWrapped("No report data available.");
+      const filename = `class-${String(resultsViva.class_name || "results").replace(/[^a-z0-9_-]/gi, "-")}-viva-reports.pdf`;
+      doc.save(filename);
+      showToast("success", "Class-wise PDF downloaded with the selected photos.");
+    } catch (error) {
+      console.error("PDF report download failed:", error);
+      showToast("error", "PDF could not be generated. Check the browser console and image URL access.");
+    } finally {
+      setDownloadingPdf(false);
     }
   };
 
@@ -2409,6 +2628,21 @@ function AdminViva() {
               </button>
             </div>
 
+            <div style={{ padding: "14px 22px 0", display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
+              <button
+                type="button"
+                onClick={downloadClassWiseReport}
+                disabled={loadingResults || resultsList.length === 0 || downloadingPdf}
+                style={{ ...STYLES.btnPrimary, opacity: loadingResults || resultsList.length === 0 || downloadingPdf ? 0.55 : 1 }}
+              >
+                <Download size={15} />
+                {downloadingPdf ? "Creating PDF..." : `Download Class ${resultsViva?.class_name || ""} PDF`}
+              </button>
+              <span style={{ fontSize: "12px", color: "#64748b" }}>
+                One PDF file with student answers and the photos you add to each report.
+              </span>
+            </div>
+
             <div style={{ padding: "20px 22px" }}>
               {loadingResults ? (
                 <div style={{ padding: "32px", textAlign: "center" }}>
@@ -2430,7 +2664,11 @@ function AdminViva() {
                     <div style={{ fontSize: "12px", fontWeight: 800, color: "#475569" }}>
                       STUDENT ATTEMPTS ({resultsList.length})
                     </div>
-                    {resultsList.map((att, idx) => {
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <button type="button" onClick={() => setAttemptListFilter("ALL")} style={{ ...STYLES.btnSecondary, padding: "6px 9px", fontSize: "11px", background: attemptListFilter === "ALL" ? "#e0e7ff" : "#fff" }}>All Students</button>
+                      <button type="button" onClick={() => setAttemptListFilter("CHEATING")} style={{ ...STYLES.btnSecondary, padding: "6px 9px", fontSize: "11px", background: attemptListFilter === "CHEATING" ? "#fee2e2" : "#fff", color: "#b91c1c" }}>Cheating Students ({resultsList.filter(a => (reviewDecisions[getAttemptReviewKey(a)] || "Pending") === "Cheating").length})</button>
+                    </div>
+                    {resultsList.filter((att) => attemptListFilter === "ALL" || (reviewDecisions[getAttemptReviewKey(att)] || "Pending") === "Cheating").map((att, idx) => {
                       const isSelected = activeSelectedAttempt?.id === att.id;
                       const snapsCount = (att.snapshots || []).length;
                       const qaCount = (att.answers || []).length;
@@ -2438,7 +2676,10 @@ function AdminViva() {
                         <button
                           key={att.id ?? idx}
                           type="button"
-                          onClick={() => setSelectedAttempt(att)}
+                          onClick={() => {
+                            setSelectedAttempt(att);
+                            setSelectedPhotoIds([]);
+                          }}
                           style={{
                             padding: "11px 12px",
                             borderRadius: "10px",
@@ -2467,6 +2708,17 @@ function AdminViva() {
                             <span>Score: {Number(att.total_score || 0)}</span>
                             <span>{att.status || "In Progress"}</span>
                           </div>
+                          <select
+                            aria-label={`Review ${att.student_name || att.name || "student"}`}
+                            value={reviewDecisions[getAttemptReviewKey(att)] || "Pending"}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setAttemptReviewDecision(att, e.target.value)}
+                            style={{ ...STYLES.select, width: "100%", marginTop: "7px", padding: "5px 7px", fontSize: "11px" }}
+                          >
+                            <option value="Pending">Not reviewed</option>
+                            <option value="Cheating">Put in Cheating Students</option>
+                            <option value="No Cheating">No Cheating</option>
+                          </select>
                           <div
                             style={{
                               fontSize: "11.5px",
@@ -2517,7 +2769,20 @@ function AdminViva() {
                             {formatDateTime(activeSelectedAttempt.started_at)}
                           </div>
                         </div>
-                        <div style={{ textAlign: "right" }}>
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "7px" }}>
+                          <label style={{ fontSize: "12px", fontWeight: 700, color: "#334155" }}>
+                            Admin Review
+                            <select
+                              value={reviewDecisions[getAttemptReviewKey(activeSelectedAttempt)] || "Pending"}
+                              onChange={(e) => setAttemptReviewDecision(activeSelectedAttempt, e.target.value)}
+                              style={{ ...STYLES.select, display: "block", marginTop: "4px", minWidth: "150px" }}
+                            >
+                              <option value="Pending">Pending</option>
+                              <option value="Cheating">Cheating</option>
+                              <option value="No Cheating">No Cheating</option>
+                            </select>
+                          </label>
+                          <div style={{ textAlign: "right" }}>
                           <div style={{ fontSize: "18px", fontWeight: 800, color: "#4f46e5" }}>
                             Score: {Number(activeSelectedAttempt.total_score || 0)}
                           </div>
@@ -2528,6 +2793,7 @@ function AdminViva() {
                             {activeSelectedAttempt.total_questions ??
                               resultsViva?.total_questions ??
                               "—"}
+                          </div>
                           </div>
                         </div>
                       </div>
@@ -2690,6 +2956,16 @@ function AdminViva() {
                           </div>
 
                           {(activeSelectedAttempt.snapshots || []).length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "7px" }}>
+                            <button
+                              type="button"
+                              onClick={() => moveSelectedPhotosToReport(activeSelectedAttempt)}
+                              disabled={selectedPhotoIds.length === 0}
+                              style={{ ...STYLES.btnPrimary, height: "32px", padding: "0 10px", fontSize: "11.5px", opacity: selectedPhotoIds.length === 0 ? 0.5 : 1 }}
+                            >
+                              <Check size={13} />
+                              Add {selectedPhotoIds.length || ""} Selected to Report
+                            </button>
                             <button
                               type="button"
                               disabled={
@@ -2719,6 +2995,7 @@ function AdminViva() {
                                 ? "Deleting..."
                                 : "Delete Photos"}
                             </button>
+                            </div>
                           )}
                         </div>
 
@@ -2748,19 +3025,31 @@ function AdminViva() {
                               (snap, idx) => (
                                 <div
                                   key={snap.id ?? idx}
-                                  onClick={() => setLightboxSnapshot(snap)}
                                   style={{
                                     borderRadius: "10px",
                                     overflow: "hidden",
                                     border: "1px solid #e2e8f0",
                                     backgroundColor: "#f8fafc",
-                                    cursor: "pointer",
+                                    cursor: "default",
+                                    outline: selectedPhotoIds.includes(String(snap?.id ?? snap?.storage_path ?? snap?.public_url ?? "")) ? "2px solid #4f46e5" : "none",
                                   }}
                                 >
+                                  <label
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{ display: "flex", gap: "6px", alignItems: "center", padding: "7px 9px", fontSize: "11.5px", fontWeight: 700, cursor: "pointer" }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedPhotoIds.includes(String(snap?.id ?? snap?.storage_path ?? snap?.public_url ?? ""))}
+                                      onChange={() => toggleReportPhotoSelection(activeSelectedAttempt, snap)}
+                                    />
+                                    Select for report
+                                  </label>
+                                  <div onClick={() => setLightboxSnapshot(snap)} style={{ cursor: "zoom-in" }}>
                                   <div
                                     style={{
                                       position: "relative",
-                                      aspectRatio: "4 / 3",
+                                      aspectRatio: "4 / 4",
                                       backgroundColor: "#0f172a",
                                     }}
                                   >
@@ -2770,7 +3059,7 @@ function AdminViva() {
                                       style={{
                                         width: "100%",
                                         height: "100%",
-                                        objectFit: "cover",
+                                        objectFit: "contain",
                                         display: "block",
                                       }}
                                     />
@@ -2815,6 +3104,12 @@ function AdminViva() {
                                         : ""}
                                     </span>
                                   </div>
+                                  </div>
+                                  {(reportPhotoSelections[getAttemptReviewKey(activeSelectedAttempt)] || []).includes(String(snap?.id ?? snap?.storage_path ?? snap?.public_url ?? "")) && (
+                                    <div style={{ padding: "5px 9px", background: "#dcfce7", color: "#166534", fontSize: "11px", fontWeight: 800 }}>
+                                      Included in report
+                                    </div>
+                                  )}
                                 </div>
                               )
                             )}
