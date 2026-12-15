@@ -382,7 +382,13 @@ const pickBrowserVoiceForAssistant = (
   availableVoices,
   preferHindi = false
 ) => {
-  const list = Array.isArray(availableVoices) ? availableVoices : [];
+  const list =
+    Array.isArray(availableVoices) && availableVoices.length > 0
+      ? availableVoices
+      : typeof window !== "undefined" && "speechSynthesis" in window
+      ? window.speechSynthesis.getVoices() || []
+      : [];
+
   if (!list.length) return null;
 
   const hints = assistant?.voiceHints || [];
@@ -390,7 +396,7 @@ const pickBrowserVoiceForAssistant = (
 
   if (preferHindi) {
     const hiVoices = list.filter((v) =>
-      String(v.lang || "").toLowerCase().includes("hi")
+      String(v.lang || "").toLowerCase().replace("_", "-").startsWith("hi")
     );
     const matchedHi = hiVoices.find((v) => {
       const n = String(v.name || "").toLowerCase();
@@ -402,42 +408,49 @@ const pickBrowserVoiceForAssistant = (
         ? hiVoices[hiVoices.length - 1]
         : hiVoices[0];
     }
-    if (hiVoices.length === 1) return hiVoices[0];
+    return hiVoices[0] || null;
   }
 
-  const matched =
-    list.find((v) => {
-      const n = String(v.name || "").toLowerCase();
-      const l = String(v.lang || "").toLowerCase();
-      return (
-        hints.some((h) => n.includes(h)) &&
-        (l.includes("en") || l.includes("hi"))
-      );
-    }) ||
-    list.find((v) => {
-      const n = String(v.name || "").toLowerCase();
-      return hints.some((h) => n.includes(h));
-    });
-
-  if (matched) return matched;
-
-  const enVoices = list.filter((v) => {
-    const l = String(v.lang || "").toLowerCase();
-    return (
-      l.includes("en-in") ||
-      l.includes("en-us") ||
-      l.includes("en-gb") ||
-      l.includes("en")
-    );
+  // Strictly English voices first so French/other languages are avoided
+  const strictEnVoices = list.filter((v) => {
+    const lang = String(v.lang || "").toLowerCase().replace("_", "-");
+    return lang === "en" || lang.startsWith("en-");
   });
 
-  if (enVoices.length >= 2) {
-    return genderTag === "female" ? enVoices[enVoices.length - 1] : enVoices[0];
+  const pool = strictEnVoices.length > 0 ? strictEnVoices : list;
+  const preferredLangOrder = ["en-in", "en-us", "en-gb"];
+
+  for (const targetLang of preferredLangOrder) {
+    const langMatches = pool.filter((v) =>
+      String(v.lang || "").toLowerCase().replace("_", "-").startsWith(targetLang)
+    );
+    if (langMatches.length > 0) {
+      const hintMatch = langMatches.find((v) => {
+        const n = String(v.name || "").toLowerCase();
+        return hints.some((h) => n.includes(h));
+      });
+      if (hintMatch) return hintMatch;
+      if (langMatches.length >= 2) {
+        return genderTag === "female"
+          ? langMatches[langMatches.length - 1]
+          : langMatches[0];
+      }
+      return langMatches[0];
+    }
   }
 
-  return enVoices[0] || list[0] || null;
-};
+  const hintAnywhere = pool.find((v) => {
+    const n = String(v.name || "").toLowerCase();
+    return hints.some((h) => n.includes(h));
+  });
+  if (hintAnywhere) return hintAnywhere;
 
+  if (pool.length >= 2) {
+    return genderTag === "female" ? pool[pool.length - 1] : pool[0];
+  }
+
+  return pool[0] || null;
+};
 const FULLSCREEN_VIVA_CSS = `
   .sv-fullscreen-shell {
     width: 100%;
@@ -1043,45 +1056,38 @@ useEffect(() => {
 
   let cancelled = false;
   let initialTimeoutId = null;
-  let secondShotTimeoutId = null;
-  let minuteIntervalId = null;
+  let photoIntervalId = null;
 
-  const maxPhotos = Number(activeTargetPhotos) || 20;
-
-  const runTwoPhotoMinuteSlot = () => {
-    if (cancelled || photosCapturedRef.current >= maxPhotos) return;
-
-    // 1st photo in this 1-minute slot
-    captureAndUploadSnapshot({
-      reason: "minute_slot_photo_1",
-      tabSwitchCount: tabSwitchCountRef.current,
-    });
-
-    if (secondShotTimeoutId) {
-      clearTimeout(secondShotTimeoutId);
-    }
-
-    // 2nd photo ~25s later in the same 1-minute slot
-    secondShotTimeoutId = setTimeout(() => {
-      if (cancelled || photosCapturedRef.current >= maxPhotos) return;
-
-      captureAndUploadSnapshot({
-        reason: "minute_slot_photo_2",
-        tabSwitchCount: tabSwitchCountRef.current,
-      });
-    }, 25000);
-  };
+  // Viva duration ke hisaab se max photos (har 20 sec me 1 photo poori viva bhar)
+  const durationMins = Number(activeViva?.duration_minutes || activeViva?.duration || 15);
+  const maxSessionPhotos = Math.max(
+    Number(activeTargetPhotos) || 0,
+    Math.ceil((durationMins * 60) / 20)
+  );
 
   const startSnapshots = async () => {
     const camOk = await attachCameraStream();
     if (!camOk || cancelled) return;
 
+    // Viva start hone ke 3 sec baad pehli photo
     initialTimeoutId = setTimeout(() => {
-      if (!cancelled) {
-        runTwoPhotoMinuteSlot();
-        minuteIntervalId = setInterval(runTwoPhotoMinuteSlot, 60000);
+      if (!cancelled && photosCapturedRef.current < maxSessionPhotos) {
+        captureAndUploadSnapshot({
+          reason: "viva_start_check",
+          tabSwitchCount: tabSwitchCountRef.current,
+        });
       }
-    }, 2000);
+    }, 3000);
+
+    // Jab tak viva chal rahi hai, har 20 second me 1 photo
+    photoIntervalId = setInterval(() => {
+      if (!cancelled && photosCapturedRef.current < maxSessionPhotos) {
+        captureAndUploadSnapshot({
+          reason: "interval_20s_check",
+          tabSwitchCount: tabSwitchCountRef.current,
+        });
+      }
+    }, 20000);
   };
 
   startSnapshots();
@@ -1089,8 +1095,7 @@ useEffect(() => {
   return () => {
     cancelled = true;
     if (initialTimeoutId) clearTimeout(initialTimeoutId);
-    if (secondShotTimeoutId) clearTimeout(secondShotTimeoutId);
-    if (minuteIntervalId) clearInterval(minuteIntervalId);
+    if (photoIntervalId) clearInterval(photoIntervalId);
     stopCameraStream();
   };
 }, [
@@ -1104,6 +1109,7 @@ useEffect(() => {
   stopCameraStream,
   captureAndUploadSnapshot,
 ]);
+
   const stopListening = useCallback(() => {
     shouldListenRef.current = false;
     if (recognitionRef.current) {
