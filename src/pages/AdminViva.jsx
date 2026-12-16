@@ -65,7 +65,7 @@ const SUBJECTS_BY_CLASS = {
     "English",
     "Hindi",
     "Science",
-    "S.S.T",
+    "SST",
     "English Communication",
   ],
   "11th": [
@@ -3135,7 +3135,7 @@ function AdminViva() {
             onClick={(e) => e.stopPropagation()}
             style={{
               ...STYLES.card,
-              maxWidth: "820px",
+              maxWidth: "1090px",
               width: "100%",
               overflow: "hidden",
             }}

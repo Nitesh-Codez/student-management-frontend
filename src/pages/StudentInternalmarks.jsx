@@ -178,27 +178,6 @@ const InternalMarksSheet = () => {
     useState(false);
 
   // ==================================================
-  // HELPER: CHECK DEBARRED (ATTENDANCE === 0)
-  // ==================================================
-
-  const isStudentDebarred = (student) => {
-    return Number(student?.attendance ?? 0) === 0;
-  };
-
-  const computeObtained = (student) => {
-    const attendance = Number(student?.attendance) || 0;
-    if (attendance === 0) {
-      return 3; // task (1) + viva (1) + behaviour (1) + attendance (0)
-    }
-    return (
-      Number(student?.task || 0) +
-      Number(student?.viva || 0) +
-      Number(student?.behaviour || 0) +
-      attendance
-    );
-  };
-
-  // ==================================================
   // FETCH CLASSES
   // ==================================================
 
@@ -755,24 +734,13 @@ const InternalMarksSheet = () => {
           );
 
         // ------------------------------------------
-        // AUTO 1 FOR DEBARRED (ATTENDANCE === 0)
-        // AND CALCULATE OBTAINED
+        // CALCULATE OBTAINED
         // ------------------------------------------
 
         list = list.map((student) => {
 
           const attendance =
             Number(student.attendance) || 0;
-
-          if (attendance === 0) {
-            return {
-              ...student,
-              task: 1,
-              viva: 1,
-              behaviour: 1,
-              obtained: 3,
-            };
-          }
 
           const obtained =
             Number(student.task || 0) +
@@ -823,14 +791,10 @@ const InternalMarksSheet = () => {
   ]);
 
   // ==================================================
-  // HANDLE MARK CHANGE (LOCKED FOR DEBARRED)
+  // HANDLE MARK CHANGE
   // ==================================================
 
   const handleChange = (i, field, value) => {
-
-    if (isStudentDebarred(marksData[i])) {
-      return;
-    }
 
     const updated = [...marksData];
 
@@ -874,12 +838,6 @@ const InternalMarksSheet = () => {
         student.attendance
       ) || 0;
 
-    const isDebarred = attendance === 0;
-
-    const taskVal = isDebarred ? 1 : Number(student.task || 0);
-    const vivaVal = isDebarred ? 1 : Number(student.viva || 0);
-    const behaviourVal = isDebarred ? 1 : Number(student.behaviour || 0);
-
     const payload = {
 
       studentId:
@@ -889,13 +847,13 @@ const InternalMarksSheet = () => {
 
       theoryMarks: 0,
 
-      vivaMarks: vivaVal,
+      vivaMarks: Number(student.viva || 0),
 
-      behaviour: behaviourVal,
+      behaviour: Number(student.behaviour || 0),
 
       attendanceMarks: attendance,
 
-      task: taskVal,
+      task: Number(student.task || 0),
 
       totalMarks:
         Number(globalTotal),
@@ -945,14 +903,6 @@ const InternalMarksSheet = () => {
         updatedData[index] = {
 
           ...updatedData[index],
-
-          task: taskVal,
-
-          viva: vivaVal,
-
-          behaviour: behaviourVal,
-
-          obtained: taskVal + vivaVal + behaviourVal + attendance,
 
           isSaved: true,
 
@@ -1641,31 +1591,19 @@ const InternalMarksSheet = () => {
                 {marksData.map(
                   (s, i) => {
 
-                    const isDebarred =
-                      isStudentDebarred(s);
-
                     const saving =
                       savingId ===
                       s.studentId;
-
-                    const taskDisplay = isDebarred ? 1 : s.task;
-                    const vivaDisplay = isDebarred ? 1 : s.viva;
-                    const behaviourDisplay = isDebarred ? 1 : s.behaviour;
-                    const obtainedDisplay = isDebarred
-                      ? 3
-                      : computeObtained(s);
 
                     return (
 
                       <tr
                         key={`${s.studentId}-${s.className}`}
                         style={{
-                          backgroundColor: isDebarred
-                            ? "#fee2e2"
-                            : s.isSaved
-                            ? "#d4edda"
-                            : "transparent",
-                          color: isDebarred ? "#991b1b" : "inherit",
+                          backgroundColor:
+                            s.isSaved
+                              ? "#d4edda"
+                              : "transparent",
                         }}
                       >
 
@@ -1677,20 +1615,14 @@ const InternalMarksSheet = () => {
                           style={{
                             fontWeight:
                               "bold",
-                            color: isDebarred
-                              ? "#991b1b"
-                              : "#e67e22",
+                            color:
+                              "#e67e22",
                           }}
                         >
                           {s.className}
                         </td>
 
-                        <td
-                          style={{
-                            fontWeight: isDebarred ? "bold" : "normal",
-                            color: isDebarred ? "#991b1b" : "inherit",
-                          }}
-                        >
+                        <td>
                           {s.name}
                         </td>
 
@@ -1702,9 +1634,9 @@ const InternalMarksSheet = () => {
 
                           <input
                             type="number"
-                            value={taskDisplay}
-                            disabled={isDebarred}
-                            readOnly={isDebarred}
+                            value={
+                              s.task
+                            }
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1713,11 +1645,6 @@ const InternalMarksSheet = () => {
                                   .value
                               )
                             }
-                            style={{
-                              backgroundColor: isDebarred ? "#fecaca" : "#ffffff",
-                              color: isDebarred ? "#991b1b" : "inherit",
-                              cursor: isDebarred ? "not-allowed" : "text",
-                            }}
                           />
 
                         </td>
@@ -1726,9 +1653,9 @@ const InternalMarksSheet = () => {
 
                           <input
                             type="number"
-                            value={vivaDisplay}
-                            disabled={isDebarred}
-                            readOnly={isDebarred}
+                            value={
+                              s.viva
+                            }
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1737,11 +1664,6 @@ const InternalMarksSheet = () => {
                                   .value
                               )
                             }
-                            style={{
-                              backgroundColor: isDebarred ? "#fecaca" : "#ffffff",
-                              color: isDebarred ? "#991b1b" : "inherit",
-                              cursor: isDebarred ? "not-allowed" : "text",
-                            }}
                           />
 
                         </td>
@@ -1750,9 +1672,9 @@ const InternalMarksSheet = () => {
 
                           <input
                             type="number"
-                            value={behaviourDisplay}
-                            disabled={isDebarred}
-                            readOnly={isDebarred}
+                            value={
+                              s.behaviour
+                            }
                             onChange={(e) =>
                               handleChange(
                                 i,
@@ -1761,36 +1683,20 @@ const InternalMarksSheet = () => {
                                   .value
                               )
                             }
-                            style={{
-                              backgroundColor: isDebarred ? "#fecaca" : "#ffffff",
-                              color: isDebarred ? "#991b1b" : "inherit",
-                              cursor: isDebarred ? "not-allowed" : "text",
-                            }}
                           />
 
                         </td>
 
-                        <td
-                          style={{
-                            fontWeight: "bold",
-                            color: isDebarred ? "#dc2626" : "inherit",
-                          }}
-                        >
-                          {isDebarred ? (
-                            "Debarred"
-                          ) : (
-                            <>
-                              {s.attendance}
-                              <br />
-                              <small>
-                                {s.attendancePercentage || 0}%
-                              </small>
-                            </>
-                          )}
+                        <td>
+                          {s.attendance}
+                          <br />
+                          <small>
+                            {s.attendancePercentage || 0}%
+                          </small>
                         </td>
 
                         <td className="obtained">
-                          {obtainedDisplay}
+                          {s.obtained}
                         </td>
 
                         <td>
