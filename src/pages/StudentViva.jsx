@@ -874,6 +874,20 @@ function StudentViva({ userId, studentName, studentClass }) {
 
 const tabSwitchCountRef = useRef(0);
 
+const logProctorEvent = (level, payload) => {
+  const entry = {
+    ...payload,
+    timestamp: new Date().toISOString(),
+  };
+  if (level === "error") {
+    console.error("[PROCTOR]", entry);
+  } else if (level === "warn") {
+    console.warn("[PROCTOR]", entry);
+  } else {
+    console.log("[PROCTOR]", entry);
+  }
+};
+
 const isCanvasMostlyBlack = (ctx, width, height) => {
   try {
     const sampleSize = 24;
@@ -958,14 +972,52 @@ const captureAndUploadSnapshot = useCallback(
       Math.ceil((Math.max(1, durationMins) * 60) / 20)
     );
 
-    if (photosCapturedRef.current >= effectiveMaxPhotos) return;
-
     const currentAttId = activeAttemptRef.current;
     const studentId = resolveStudentId();
-    if (!currentAttId || !studentId) return;
+    const baseMeta = {
+      studentId,
+      attemptId: currentAttId,
+      questionNumber: questionNumRef.current,
+      photosCaptured: photosCapturedRef.current,
+      effectiveMaxPhotos,
+      reason: proctorMeta.reason || "interval_20s_check",
+    };
+
+    logProctorEvent("log", { event: "SNAPSHOT_CAPTURE_STARTED", ...baseMeta });
+
+    if (photosCapturedRef.current >= effectiveMaxPhotos) {
+      logProctorEvent("warn", {
+        ...baseMeta,
+        event: "SNAPSHOT_SKIPPED",
+        skipReason: "MAX_PHOTOS_REACHED",
+      });
+      return;
+    }
+
+    if (!currentAttId || !studentId) {
+      logProctorEvent("warn", {
+        ...baseMeta,
+        event: "SNAPSHOT_SKIPPED",
+        skipReason: "MISSING_ATTEMPT_OR_STUDENT_ID",
+      });
+      return;
+    }
 
     const videoEl = videoRef.current;
-    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) {
+    if (
+      !videoEl ||
+      videoEl.readyState < 2 ||
+      !videoEl.videoWidth ||
+      !videoEl.videoHeight
+    ) {
+      logProctorEvent("warn", {
+        ...baseMeta,
+        event: "SNAPSHOT_SKIPPED",
+        skipReason: "VIDEO_NOT_READY",
+        readyState: videoEl?.readyState ?? null,
+        videoWidth: videoEl?.videoWidth ?? 0,
+        videoHeight: videoEl?.videoHeight ?? 0,
+      });
       await attachCameraStream();
       return;
     }
@@ -994,11 +1046,23 @@ const captureAndUploadSnapshot = useCallback(
       await new Promise((r) => setTimeout(r, 400));
       ctx.drawImage(videoEl, 0, 0, width, height);
       isBlank = isFrameBlankOrBlack(ctx, width, height);
-      if (isBlank) return;
+      if (isBlank) {
+        logProctorEvent("warn", {
+          ...baseMeta,
+          event: "SNAPSHOT_SKIPPED",
+          skipReason: "BLANK_OR_LOW_VARIANCE_FRAME",
+        });
+        return;
+      }
     }
 
     const imageBase64 = canvas.toDataURL("image/jpeg", 0.55);
     if (!imageBase64 || !imageBase64.startsWith("data:image/jpeg;base64,")) {
+      logProctorEvent("warn", {
+        ...baseMeta,
+        event: "SNAPSHOT_SKIPPED",
+        skipReason: "INVALID_BASE64_IMAGE",
+      });
       return;
     }
 
@@ -1028,6 +1092,8 @@ const captureAndUploadSnapshot = useCallback(
       capturedAt: new Date().toISOString(),
     };
 
+    logProctorEvent("log", { event: "SNAPSHOT_UPLOAD_STARTED", ...baseMeta });
+
     try {
       await api.post(`/api/student/viva/attempt/${currentAttId}/snapshot`, {
         studentId,
@@ -1037,8 +1103,19 @@ const captureAndUploadSnapshot = useCallback(
         proctorDetails: cheatingDetails,
         cheatingDetails,
       });
-    } catch {
-      // silent background snapshot upload
+      logProctorEvent("log", {
+        ...baseMeta,
+        event: "SNAPSHOT_UPLOAD_SUCCESS",
+        photosCaptured: photosCapturedRef.current,
+      });
+    } catch (err) {
+      logProctorEvent("error", {
+        ...baseMeta,
+        event: "SNAPSHOT_UPLOAD_FAILED",
+        status: err?.response?.status ?? null,
+        errorMessage:
+          err?.response?.data?.message || err?.message || "Unknown error",
+      });
     }
   },
   [activeTargetPhotos, resolveStudentId, attachCameraStream]
@@ -1111,6 +1188,7 @@ useEffect(() => {
   stopCameraStream,
   captureAndUploadSnapshot,
 ]);
+
   const stopListening = useCallback(() => {
     shouldListenRef.current = false;
     if (recognitionRef.current) {
