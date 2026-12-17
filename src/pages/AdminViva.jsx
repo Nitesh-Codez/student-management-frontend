@@ -47,7 +47,7 @@ const SUBJECTS_BY_CLASS = {
     "Science",
     "Hindi",
     "Civics",
-    "Geography",
+    "SST",
     "Economics",
     "History",
     "English Communication",
@@ -57,7 +57,7 @@ const SUBJECTS_BY_CLASS = {
     "English",
     "Hindi",
     "Science",
-    "S.S.T",
+    "SST",
     "English Communication",
   ],
   "10th": [
