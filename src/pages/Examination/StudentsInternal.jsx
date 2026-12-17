@@ -400,7 +400,7 @@ const StudentInternal = () => {
                         color: debared ? "#991b1b" : "#334155"
                       }}
                     >
-                      Attendance
+                      Attendance  (5)
                     </span>
                     <span
                       style={{
@@ -424,7 +424,7 @@ const StudentInternal = () => {
                         color: debared ? "#991b1b" : "#334155"
                       }}
                     >
-                      Assignment + Online Asssesment
+                      Assignment + Online Asssesment(10)
                     </span>
                     <span
                       style={{
@@ -448,7 +448,7 @@ const StudentInternal = () => {
                         color: debared ? "#991b1b" : "#334155"
                       }}
                     >
-                      Behaviour(Assesment)
+                      Behaviour(Assesment)  (5)
                     </span>
                     <span
                       style={{
@@ -472,7 +472,7 @@ const StudentInternal = () => {
                         color: debared ? "#991b1b" : "#334155"
                       }}
                     >
-                      Viva Voice
+                      Viva Voice  (5)
                     </span>
                     <span
                       style={{
