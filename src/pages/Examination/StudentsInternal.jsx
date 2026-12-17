@@ -16,7 +16,7 @@ const EXAM_PRIORITY = [
   "REAPPEAR 2"
 ];
 
-const INTERNAL_MAX = 30;
+const INTERNAL_MAX = 25;
 
 const parseRecordTimestamp = (row) => {
   const dateCandidates = [
