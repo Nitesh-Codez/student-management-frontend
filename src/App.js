@@ -54,6 +54,7 @@ import StudentInternal from "./pages/Examination/StudentsInternal";
 import AiInterview from "./pages/AiInterview";
 import StudentViva from "./pages/StudentViva";
 import VivaVerificationPage from "./pages/VivaVerificationPage";
+import AIInterviewer from "./pages/AIInterviewer";
 
 /* EXAM */
 import ExamForm from "./pages/Examination/ExamForm";
@@ -178,6 +179,8 @@ function App() {
           <Route path="students-internal" element={<StudentInternal />} />
           <Route path="student-viva" element={<StudentViva />} />
           <Route path="verifying-identity" element={<VivaVerificationPage />} />
+          <Route path="ai-interview" element={<AIInterviewer />} />
+          
           
          <Route
   path="interview-english-practice"

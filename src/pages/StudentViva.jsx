@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import api from "../services/api";
+import { AVATARS } from "@interviewflowai/talking-avatar";
+import { TalkingAvatarView } from "@interviewflowai/talking-avatar/react";
 
 const extractApiError = (err, fallback) =>
   err?.response?.data?.message ||
@@ -315,68 +317,43 @@ const VIVA_ASSISTANTS = [
     id: "aarav",
     name: "Prof. Aarav",
     gender: "male",
-    badge: "Male Teacher • Calm Voice",
+    badge: "Male Teacher",
     accent: "#38bdf8",
-    bgStart: "#0b132b",
-    bgEnd: "#1d4ed8",
-    hairColor: "#0f172a",
-    skinColor: "#eab676",
-    suitColor: "#1e40af",
-    pitchPreset: "low",
     pitch: 0.85,
     rate: 0.96,
-    voiceHints: ["rishi", "prabhat", "madhur", "male", "david", "guy", "mark", "daniel"],
+    avatarUrl: AVATARS.arjun,
   },
   {
     id: "ananya",
     name: "Prof. Ananya",
     gender: "female",
-    badge: "Female Teacher • Warm Voice",
+    badge: "Female Teacher",
     accent: "#f472b6",
-    bgStart: "#1e1b4b",
-    bgEnd: "#9d174d",
-    hairColor: "#1e1b4b",
-    skinColor: "#f3c69f",
-    suitColor: "#be185d",
-    pitchPreset: "high",
     pitch: 1.18,
     rate: 0.98,
-    voiceHints: ["swara", "heera", "priya", "female", "zira", "aria", "samantha", "veena"],
+    avatarUrl: AVATARS.maya,
   },
   {
     id: "kabir",
     name: "Dr. Kabir",
     gender: "male",
-    badge: "Senior Male Teacher • Deep Voice",
+    badge: "Senior Male Teacher",
     accent: "#34d399",
-    bgStart: "#052e16",
-    bgEnd: "#0f766e",
-    hairColor: "#1e293b",
-    skinColor: "#d99b66",
-    suitColor: "#047857",
-    pitchPreset: "low",
     pitch: 0.78,
     rate: 0.94,
-    voiceHints: ["david", "mark", "rishi", "prabhat", "male", "alex", "tom", "george"],
+    avatarUrl: AVATARS.omar,
   },
   {
     id: "meera",
     name: "Dr. Meera",
     gender: "female",
-    badge: "Academic Female Teacher • Clear Voice",
+    badge: "Female Teacher",
     accent: "#a78bfa",
-    bgStart: "#2e1065",
-    bgEnd: "#4c1d95",
-    hairColor: "#090d16",
-    skinColor: "#f7cfa8",
-    suitColor: "#6d28d9",
-    pitchPreset: "high",
     pitch: 1.1,
     rate: 1.0,
-    voiceHints: ["aria", "veena", "heera", "swara", "female", "victoria", "karen", "moira"],
+    avatarUrl: AVATARS.freya,
   },
 ];
-
 const pickBrowserVoiceForAssistant = (
   assistant,
   availableVoices,
@@ -510,131 +487,49 @@ const FULLSCREEN_VIVA_CSS = `
   }
 `;
 
-function AssistantAvatarCardArt({ assistant, size = 72, isSpeaking = false }) {
-  const isGirl = assistant.gender === "female";
-  const gradId = `viva3dBg_${assistant.id}_${size}`;
-  const skinGradId = `viva3dSkin_${assistant.id}_${size}`;
-  const suitGradId = `viva3dSuit_${assistant.id}_${size}`;
+function AssistantAvatarCardArt({
+  assistant,
+  size = 72,
+  isSpeaking = false,
+  avatarRef = null,
+}) {
+  const avatarModels = {
+    aarav: AVATARS.arjun,
+    ananya: AVATARS.freya,
+    kabir: AVATARS.omar,
+    meera: AVATARS.sofia,
+  };
+
+  const avatarUrl = avatarModels[assistant.id] || AVATARS.male;
 
   return (
     <div
       style={{
         width: size,
         height: size,
-        borderRadius: "22px",
+        minWidth: size,
+        borderRadius: "18px",
         overflow: "hidden",
-        border: `2.5px solid ${assistant.accent}`,
+        border: `2px solid ${assistant.accent}`,
+        background: "#0f172a",
         boxShadow: isSpeaking
-          ? `0 0 22px ${assistant.accent}, 0 8px 20px rgba(0,0,0,0.45)`
-          : "0 8px 18px rgba(0,0,0,0.35)",
-        flexShrink: 0,
-        transform: isSpeaking ? "scale(1.04) translateY(-1px)" : "scale(1)",
-        transition: "transform 0.2s ease, box-shadow 0.2s ease",
+          ? `0 0 18px ${assistant.accent}`
+          : "0 5px 14px rgba(0,0,0,0.3)",
       }}
     >
-      <svg viewBox="0 0 120 120" width={size} height={size}>
-        <defs>
-          <radialGradient id={gradId} cx="35%" cy="25%" r="80%">
-            <stop offset="0%" stopColor={assistant.accent} stopOpacity="0.45" />
-            <stop offset="45%" stopColor={assistant.bgEnd} />
-            <stop offset="100%" stopColor={assistant.bgStart} />
-          </radialGradient>
-          <linearGradient id={skinGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.25" />
-            <stop offset="30%" stopColor={assistant.skinColor} />
-            <stop offset="100%" stopColor="#9a5b32" stopOpacity="0.55" />
-          </linearGradient>
-          <linearGradient id={suitGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor={assistant.suitColor} />
-            <stop offset="100%" stopColor="#090d16" />
-          </linearGradient>
-        </defs>
-
-        <rect width="120" height="120" rx="22" fill={`url(#${gradId})`} />
-        <circle cx="60" cy="56" r="38" fill={assistant.accent} opacity="0.16" />
-
-        {isGirl && (
-          <path
-            d="M30 50 C28 24, 92 24, 90 50 L95 94 C78 100, 42 100, 25 94 Z"
-            fill={assistant.hairColor}
-          />
-        )}
-
-        <path
-          d="M18 120 C20 90, 40 84, 60 84 C80 84, 100 90, 102 120 Z"
-          fill={`url(#${suitGradId})`}
-        />
-        <polygon points="50,84 60,104 70,84" fill="#f8fafc" />
-        <polygon points="57,88 63,88 62,102 58,102" fill={assistant.accent} />
-
-        <rect
-          x="52"
-          y="71"
-          width="16"
-          height="16"
-          rx="6"
-          fill={`url(#${skinGradId})`}
-        />
-
-        <ellipse
-          cx="60"
-          cy="53"
-          rx="21.5"
-          ry="24.5"
-          fill={`url(#${skinGradId})`}
-        />
-        <circle cx="45" cy="59" r="4.5" fill="#fb7185" opacity="0.22" />
-        <circle cx="75" cy="59" r="4.5" fill="#fb7185" opacity="0.22" />
-
-        <path
-          d="M37.5 48 C39 26, 81 26, 82.5 48 C76 35, 44 35, 37.5 48 Z"
-          fill={assistant.hairColor}
-        />
-
-        <path
-          d="M36.5 51 A23.5 23.5 0 0 1 83.5 51"
-          fill="none"
-          stroke={assistant.accent}
-          strokeWidth="3.2"
-        />
-        <rect
-          x="32"
-          y="46"
-          width="6.5"
-          height="15"
-          rx="3.2"
-          fill={assistant.accent}
-        />
-        <rect
-          x="81.5"
-          y="46"
-          width="6.5"
-          height="15"
-          rx="3.2"
-          fill={assistant.accent}
-        />
-
-        <circle cx="52" cy="51.5" r="3" fill="#0f172a" />
-        <circle cx="68" cy="51.5" r="3" fill="#0f172a" />
-        <circle cx="51" cy="50.3" r="1.1" fill="#ffffff" />
-        <circle cx="67" cy="50.3" r="1.1" fill="#ffffff" />
-
-        {isSpeaking ? (
-          <ellipse cx="60" cy="64.5" rx="6" ry="3.8" fill="#be123c" />
-        ) : (
-          <path
-            d="M53.5 63.5 Q60 68.5 66.5 63.5"
-            fill="none"
-            stroke="#7f1d1d"
-            strokeWidth="2.3"
-            strokeLinecap="round"
-          />
-        )}
-      </svg>
+      <TalkingAvatarView
+  ref={avatarRef}
+  key={assistant.id}
+  avatarUrl={avatarUrl}
+  style={{
+    width: "100%",
+    height: "100%",
+  }}
+  onError={(error) => console.error("Avatar error:", error)}
+/>
     </div>
   );
 }
-
 function StudentViva({ userId, studentName, studentClass }) {
   const [selectedAssistantId, setSelectedAssistantId] = useState(
     VIVA_ASSISTANTS[0].id
@@ -677,6 +572,7 @@ function StudentViva({ userId, studentName, studentClass }) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const avatarRef = useRef(null);
   const [isListening, setIsListening] = useState(false);
   const [sessionDone, setSessionDone] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
@@ -1188,25 +1084,45 @@ useEffect(() => {
   stopCameraStream,
   captureAndUploadSnapshot,
 ]);
-
-  const stopListening = useCallback(() => {
+const stopListening = useCallback(() => {
     shouldListenRef.current = false;
     if (recognitionRef.current) {
       try {
+        recognitionRef.current.onstart = null;
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
         recognitionRef.current.onend = null;
         recognitionRef.current.stop();
       } catch {
-        // ignore
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
       }
       recognitionRef.current = null;
     }
     setIsListening(false);
   }, []);
 
+  const collapseRepeatedPhrases = (text) => {
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    if (words.length < 4) return words.join(" ");
+
+    const out = [];
+    for (const w of words) {
+      const prev = out[out.length - 1];
+      if (prev && prev.toLowerCase() === w.toLowerCase()) continue;
+      out.push(w);
+    }
+    return out.join(" ");
+  };
+
   const startListening = useCallback(() => {
     if (typeof window === "undefined") return;
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
+
     if (
       !SpeechRecognition ||
       !activeViva ||
@@ -1214,104 +1130,108 @@ useEffect(() => {
       submitSuccess ||
       terminatedByProctor ||
       isGenerating ||
-      isSubmitting
+      isSubmitting ||
+      isSpeaking
     ) {
       return;
     }
 
-    const hindiMode = isHindiSubjectViva(activeVivaRef.current || activeViva);
-
-    shouldListenRef.current = true;
-    committedSpeechRef.current = String(answerRef.current || "").trim();
-
+    // Purana instance pehle cleanly band karo (duplicate listeners avoid)
     if (recognitionRef.current) {
       try {
+        recognitionRef.current.onstart = null;
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
         recognitionRef.current.onend = null;
         recognitionRef.current.stop();
       } catch {
-        // ignore
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // ignore
+        }
       }
+      recognitionRef.current = null;
     }
 
-    const rec = new SpeechRecognition();
-    rec.lang = hindiMode ? "hi-IN" : "en-IN";
-    rec.interimResults = true;
-    rec.continuous = true;
-    rec.maxAlternatives = 3;
+    const hindiMode = isHindiSubjectViva(activeVivaRef.current || activeViva);
+    const isAndroid = /android/i.test(navigator.userAgent || "");
 
-    rec.onstart = () => {
+    const recognition = new SpeechRecognition();
+    recognition.lang = hindiMode ? "hi-IN" : "en-IN";
+    recognition.interimResults = !isAndroid; // Android Chrome me interimResults aksar repeat karta hai
+    recognition.continuous = !isAndroid;
+    recognition.maxAlternatives = 1;
+
+    let lastFinalChunk = "";
+
+    recognition.onstart = () => {
       setIsListening(true);
     };
 
-    rec.onresult = (event) => {
+    recognition.onresult = (event) => {
       let finalChunk = "";
       let interimChunk = "";
 
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const resItem = event.results[i];
-        const altText = String(resItem[0]?.transcript || "").trim();
-        if (!altText) continue;
-        if (resItem.isFinal) {
-          finalChunk += `${altText} `;
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const transcript = String(res?.[0]?.transcript || "").trim();
+        if (!transcript) continue;
+
+        if (res.isFinal) {
+          finalChunk += (finalChunk ? " " : "") + transcript;
         } else {
-          interimChunk += `${altText} `;
+          interimChunk = transcript;
         }
       }
 
-      const cleanFinal = finalChunk.trim();
-      const cleanInterim = interimChunk.trim();
-
-      if (cleanFinal) {
-        const base = committedSpeechRef.current;
-        committedSpeechRef.current = base
-          ? `${base} ${cleanFinal}`.trim()
-          : cleanFinal;
+      if (finalChunk) {
+        const normalized = finalChunk.toLowerCase();
+        if (normalized !== lastFinalChunk.toLowerCase()) {
+          lastFinalChunk = finalChunk;
+          const merged = `${committedSpeechRef.current} ${finalChunk}`.trim();
+          const cleaned = collapseRepeatedPhrases(merged);
+          committedSpeechRef.current = cleaned;
+          setAnswerText(cleaned);
+          answerRef.current = cleaned;
+        }
       }
 
-      setLiveTranscript(cleanInterim);
-
-      const combinedDisplay = [committedSpeechRef.current, cleanInterim]
-        .filter(Boolean)
-        .join(" ")
-        .trim();
-
-      if (combinedDisplay) {
-        setAnswerText(combinedDisplay);
-      }
+      setLiveTranscript(interimChunk || committedSpeechRef.current);
     };
 
-    rec.onerror = (e) => {
-      if (e?.error === "not-allowed" || e?.error === "service-not-allowed") {
+    recognition.onerror = (event) => {
+      if (event?.error === "not-allowed" || event?.error === "service-not-allowed") {
         shouldListenRef.current = false;
+        setIsListening(false);
       }
-      setIsListening(false);
     };
 
-    rec.onend = () => {
+    recognition.onend = () => {
       setIsListening(false);
-      committedSpeechRef.current = String(answerRef.current || "").trim();
+      recognitionRef.current = null;
       if (
         shouldListenRef.current &&
         !sessionDone &&
         !submitSuccess &&
         !terminatedByProctor &&
         !isGenerating &&
-        !isSubmitting
+        !isSubmitting &&
+        !isSpeaking
       ) {
         setTimeout(() => {
-          if (!shouldListenRef.current) return;
-          try {
-            rec.start();
-          } catch {
-            // ignore restart error
+          if (shouldListenRef.current && startListeningRef.current) {
+            startListeningRef.current();
           }
-        }, 120);
+        }, 250);
       }
     };
 
-    recognitionRef.current = rec;
+    shouldListenRef.current = true;
+    recognitionRef.current = recognition;
+
     try {
-      rec.start();
+      recognition.start();
     } catch {
       setIsListening(false);
     }
@@ -1322,69 +1242,102 @@ useEffect(() => {
     terminatedByProctor,
     isGenerating,
     isSubmitting,
+    isSpeaking,
   ]);
 
-  startListeningRef.current = startListening;
+  useEffect(() => {
+    startListeningRef.current = startListening;
+  }, [startListening]);
 
   const speakSingleLine = useCallback(
-    (lineText, onDone = null, overrideAssistant = null, preferHindi = false) => {
+    async (lineText, onDone = null, overrideAssistant = null, preferHindi = false) => {
       stopListening();
-      const cleanLine = String(lineText || "").trim();
 
+      const cleanLine = String(lineText || "").trim();
       if (!voiceEnabled || !cleanLine || typeof window === "undefined") {
         if (typeof onDone === "function") onDone();
         return;
       }
 
-      if (!("speechSynthesis" in window)) {
-        if (typeof onDone === "function") onDone();
-        return;
-      }
+      const fallbackBrowserSpeech = () => {
+        if (!("speechSynthesis" in window)) return;
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(cleanLine);
+          const assistantObj = overrideAssistant || selectedAssistant;
+          const voice = pickBrowserVoiceForAssistant(
+            assistantObj,
+            availableVoices,
+            preferHindi
+          );
+          if (voice) utter.voice = voice;
+          utter.lang = preferHindi ? "hi-IN" : "en-IN";
+          utter.rate = assistantObj?.rate || 0.96;
+          utter.pitch =
+            PITCH_PRESETS[pitchMode]?.pitch ?? assistantObj?.pitch ?? 1.0;
 
-      const activeBot = overrideAssistant || selectedAssistant;
-      const voices = availableVoices.length
-        ? availableVoices
-        : window.speechSynthesis.getVoices() || [];
-      const chosenVoice = pickBrowserVoiceForAssistant(
-        activeBot,
-        voices,
-        preferHindi
-      );
-      const preset = PITCH_PRESETS[pitchMode];
-      const computedPitch =
-        pitchMode === "normal"
-          ? activeBot.pitch || 1.0
-          : preset?.pitch ?? activeBot.pitch ?? 1.0;
+          utter.onend = () => {
+            setIsSpeaking(false);
+            if (typeof onDone === "function") onDone();
+          };
+          utter.onerror = () => {
+            setIsSpeaking(false);
+            if (typeof onDone === "function") onDone();
+          };
+
+          setIsSpeaking(true);
+          window.speechSynthesis.speak(utter);
+        } catch {
+          setIsSpeaking(false);
+          if (typeof onDone === "function") onDone();
+        }
+      };
 
       try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(cleanLine);
-        if (chosenVoice) {
-          utter.voice = chosenVoice;
-          utter.lang = chosenVoice.lang || (preferHindi ? "hi-IN" : "en-IN");
-        } else {
-          utter.lang = preferHindi ? "hi-IN" : "en-IN";
+        setIsSpeaking(true);
+
+        const response = await fetch(
+          "https://student-management-system-4-hose.onrender.com/api/tts",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: cleanLine,
+              assistant: overrideAssistant || selectedAssistant,
+              preferHindi,
+            }),
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error(`TTS API failed: ${response.status}`);
         }
-        utter.rate = Math.min(10, Math.max(0.1, activeBot.rate || 0.98));
-        utter.pitch = Math.min(2, Math.max(0.1, computedPitch));
 
-        utter.onstart = () => setIsSpeaking(true);
-        utter.onend = () => {
+        const audioBlob = await response.blob();
+        if (!audioBlob.size) {
+          throw new Error("TTS returned empty audio");
+        }
+
+        if (avatarRef.current && typeof avatarRef.current.speak === "function") {
+          await avatarRef.current.speak(audioBlob);
           setIsSpeaking(false);
           if (typeof onDone === "function") onDone();
-        };
-        utter.onerror = () => {
-          setIsSpeaking(false);
-          if (typeof onDone === "function") onDone();
-        };
+          return;
+        }
 
-        window.speechSynthesis.speak(utter);
-      } catch {
-        setIsSpeaking(false);
-        if (typeof onDone === "function") onDone();
+        fallbackBrowserSpeech();
+      } catch (error) {
+        console.error("Avatar TTS error:", error);
+        fallbackBrowserSpeech();
       }
     },
-    [stopListening, voiceEnabled, selectedAssistant, availableVoices, pitchMode]
+    [
+      stopListening,
+      voiceEnabled,
+      selectedAssistant,
+      availableVoices,
+      pitchMode,
+    ]
   );
 
   useEffect(() => {
@@ -2453,10 +2406,11 @@ useEffect(() => {
               }}
             >
               <AssistantAvatarCardArt
-                assistant={selectedAssistant}
-                size={68}
-                isSpeaking={isSpeaking}
-              />
+  assistant={selectedAssistant}
+  size={68}
+  isSpeaking={isSpeaking}
+  avatarRef={avatarRef}
+/>
 
               <div style={{ flex: 1 }}>
                 <div

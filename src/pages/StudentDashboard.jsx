@@ -32,6 +32,7 @@ import StudentDropApply from "./StudentDropApply";
 import StudentsMeetings from "./Meetings/StudentsMeetings";
 import VivaVerificationPage from "./VivaVerificationPage";
 import AiInterview from "./AiInterview";
+import AIInterviewer from "./AIInterviewer";
 
 
 // Examination Components
@@ -1990,8 +1991,9 @@ try {
             { to: "quiz-dashboard", icon: "📝", label: "Practice Quiz", active: location.pathname.includes("quiz-dashboard") },
             { to: "Check-performance", icon: <FaComments />, label: "Check performance", active: location.pathname.includes("Check-performance") },
             { to: "drop-apply", icon: <FaComments />, label: "Apply Drop", active: location.pathname.includes("drop-apply") },
-            { to: "verifying-identity", icon: <FaComments />, label: "English AI Interview", active: location.pathname.includes("interview-english-practice") },
+            { to: "verifying-identity", icon: <FaComments />, label: "Exams Viva", active: location.pathname.includes("interview-english-practice") },
             { to: "students-meeting", icon: <FaComments />, label: "Meetings", active: location.pathname.includes("students-meeting") },
+            { to: "ai-interview", icon: <FaComments />, label: "AI Communication", active: location.pathname.includes("students-meeting") },
 
           ].map((item) => (
             <Link 
@@ -2139,6 +2141,8 @@ try {
           <Route path="drop-apply" element={<StudentDropApply />} />
           <Route path="students-meeting" element={<StudentsMeetings />} />
           <Route path="verifying-identity" element={<VivaVerificationPage/>} />
+          <Route path="ai-interview" element={<AIInterviewer/>} />
+          
           <Route
   path="interview-english-practice"
   element={<AiInterview />}
