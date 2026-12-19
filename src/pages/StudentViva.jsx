@@ -315,7 +315,7 @@ const PITCH_PRESETS = {
 const VIVA_ASSISTANTS = [
   {
     id: "aarav",
-    name: "Prof. Aarav",
+    name: "Mr. Aarav",
     gender: "male",
     badge: "Male Teacher",
     accent: "#38bdf8",
@@ -325,7 +325,7 @@ const VIVA_ASSISTANTS = [
   },
   {
     id: "ananya",
-    name: "Prof. Ananya",
+    name: "Ms. Ananya",
     gender: "female",
     badge: "Female Teacher",
     accent: "#f472b6",
@@ -335,7 +335,7 @@ const VIVA_ASSISTANTS = [
   },
   {
     id: "kabir",
-    name: "Dr. Kabir",
+    name: "Mr. Kabir",
     gender: "male",
     badge: "Senior Male Teacher",
     accent: "#34d399",
@@ -345,7 +345,7 @@ const VIVA_ASSISTANTS = [
   },
   {
     id: "meera",
-    name: "Dr. Meera",
+    name: "Ms. Meera",
     gender: "female",
     badge: "Female Teacher",
     accent: "#a78bfa",
@@ -436,10 +436,43 @@ const FULLSCREEN_VIVA_CSS = `
     box-sizing: border-box;
     padding: 18px 22px;
     margin: 0;
-    background: #060913;
     color: #f8fafc;
     font-family: Inter, Segoe UI, system-ui, sans-serif;
+    position: relative;
+    overflow-x: hidden;
+    /* 3D Dark Ambient Lighting */
+    background:
+      radial-gradient(ellipse 80% 50% at 50% -15%, rgba(56, 189, 248, 0.16), transparent 60%),
+      radial-gradient(ellipse 55% 45% at 88% 85%, rgba(99, 102, 241, 0.12), transparent 55%),
+      radial-gradient(ellipse 50% 40% at 10% 75%, rgba(14, 165, 233, 0.08), transparent 55%),
+      linear-gradient(180deg, #060913 0%, #090e1c 50%, #04060c 100%);
   }
+
+  /* Subtle 3D Grid Floor Effect */
+  .sv-fullscreen-shell::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image:
+      linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse 75% 65% at 50% 40%, #000 15%, transparent 80%);
+    -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 40%, #000 15%, transparent 80%);
+  }
+
+  /* Top Vignette & Inner Depth Shadow */
+  .sv-fullscreen-shell::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    box-shadow: inset 0 0 120px rgba(0, 0, 0, 0.75);
+  }
+
   .sv-fullscreen-shell.sv-dark-live {
     position: fixed;
     inset: 0;
@@ -448,19 +481,38 @@ const FULLSCREEN_VIVA_CSS = `
     max-width: 100vw;
     overflow-y: auto;
     z-index: 99999;
-    background: #040711;
     color: #f8fafc;
     padding: 18px 16px 28px;
+    /* Deeper 3D Spotlight for Live Mode */
+    background:
+      radial-gradient(ellipse 70% 45% at 50% -10%, rgba(56, 189, 248, 0.2), transparent 60%),
+      radial-gradient(ellipse 50% 45% at 85% 90%, rgba(79, 70, 229, 0.14), transparent 55%),
+      radial-gradient(circle at 50% 45%, #0a1122 0%, #040711 70%, #020308 100%);
   }
+
+  /* 3D Emerald Lighting for Correct Theme */
   .sv-fullscreen-shell.sv-dark-live.sv-correct-theme {
-    background: radial-gradient(circle at top, #06281e 0%, #040b14 65%);
+    background:
+      radial-gradient(ellipse 75% 50% at 50% -10%, rgba(16, 185, 129, 0.28), transparent 60%),
+      radial-gradient(ellipse 50% 45% at 85% 85%, rgba(6, 182, 212, 0.12), transparent 55%),
+      radial-gradient(circle at 50% 40%, #06281e 0%, #040e14 60%, #020609 100%);
   }
+
+  .sv-fullscreen-shell.sv-dark-live.sv-correct-theme::before {
+    background-image:
+      linear-gradient(rgba(52, 211, 153, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(52, 211, 153, 0.05) 1px, transparent 1px);
+  }
+
   .sv-fullscreen-inner {
+    position: relative;
+    z-index: 1;
     width: 100%;
     max-width: 1280px;
     margin: 0 auto;
     box-sizing: border-box;
   }
+
   .sv-fullscreen-shell.sv-dark-live .sv-fullscreen-inner {
     max-width: 880px;
     min-height: calc(100dvh - 46px);
@@ -468,11 +520,13 @@ const FULLSCREEN_VIVA_CSS = `
     flex-direction: column;
     justify-content: center;
   }
+
   .sv-viva-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
     gap: 14px;
   }
+
   @media (max-width: 768px) {
     .sv-fullscreen-shell {
       padding: 10px 10px 24px;
@@ -487,6 +541,18 @@ const FULLSCREEN_VIVA_CSS = `
   }
 `;
 
+const CHECK_STEP_META = {
+  idle: { emoji: "⏳", label: "Pending", color: "#94a3b8", bg: "rgba(148,163,184,0.12)", border: "rgba(148,163,184,0.28)", glow: "none" },
+  checking: { emoji: "🔄", label: "Checking...", color: "#38bdf8", bg: "rgba(56,189,248,0.16)", border: "rgba(56,189,248,0.55)", glow: "0 0 18px rgba(56,189,248,0.28)" },
+  passed: { emoji: "✅", label: "Passed", color: "#34d399", bg: "rgba(16,185,129,0.18)", border: "rgba(52,211,153,0.55)", glow: "0 0 18px rgba(16,185,129,0.28)" },
+  failed: { emoji: "❌", label: "Failed", color: "#f87171", bg: "rgba(248,113,113,0.18)", border: "rgba(248,113,113,0.55)", glow: "0 0 18px rgba(248,113,113,0.28)" },
+};
+
+const CHECK_STEP_ITEMS = [
+  { key: "internet", title: "Internet", icon: "🌐" },
+  { key: "camera", title: "Camera", icon: "📷" },
+  { key: "mic", title: "Microphone", icon: "🎙️" },
+];
 function AssistantAvatarCardArt({
   assistant,
   size = 72,
@@ -553,7 +619,8 @@ function StudentViva({ userId, studentName, studentClass }) {
   });
   const [checkPopupError, setCheckPopupError] = useState("");
   const [allChecksTicked, setAllChecksTicked] = useState(false);
-
+const [limitPopupOpen, setLimitPopupOpen] = useState(false);
+  const [limitPopupMessage, setLimitPopupMessage] = useState("You have your Viva");
   const [activeViva, setActiveViva] = useState(null);
   const [attemptId, setAttemptId] = useState(null);
   const [questionNumber, setQuestionNumber] = useState(1);
@@ -572,6 +639,7 @@ function StudentViva({ userId, studentName, studentClass }) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [questionVisible, setQuestionVisible] = useState(false);
   const avatarRef = useRef(null);
   const [isListening, setIsListening] = useState(false);
   const [sessionDone, setSessionDone] = useState(false);
@@ -767,6 +835,46 @@ function StudentViva({ userId, studentName, studentClass }) {
       return false;
     }
   }, []);
+const handleRunSequentialSystemCheck = useCallback(async () => {
+    setCheckPopupError("");
+    setAllChecksTicked(false);
+
+    setCheckSteps({ internet: "checking", camera: "idle", mic: "idle" });
+    const onlineOk =
+      typeof navigator === "undefined" ? true : Boolean(navigator.onLine);
+    await new Promise((r) => setTimeout(r, 250));
+
+    if (!onlineOk) {
+      setCheckSteps({ internet: "failed", camera: "idle", mic: "idle" });
+      setCheckPopupError(
+        "No internet connection detected. Please connect to the internet and try again."
+      );
+      return;
+    }
+    setCheckSteps({ internet: "passed", camera: "checking", mic: "idle" });
+
+    const camOk = await attachCameraStream().catch(() => false);
+    if (!camOk) {
+      setCheckSteps({ internet: "passed", camera: "failed", mic: "idle" });
+      setCheckPopupError(
+        "Camera permission failed. Please allow camera access in your browser."
+      );
+      return;
+    }
+    setCheckSteps({ internet: "passed", camera: "passed", mic: "checking" });
+
+    const micOk = await requestMicPermissionAndUnlockVoice().catch(() => false);
+    if (!micOk) {
+      setCheckSteps({ internet: "passed", camera: "passed", mic: "failed" });
+      setCheckPopupError(
+        "Microphone permission failed. Please allow microphone access to speak answers."
+      );
+      return;
+    }
+
+    setCheckSteps({ internet: "passed", camera: "passed", mic: "passed" });
+    setAllChecksTicked(true);
+  }, [attachCameraStream, requestMicPermissionAndUnlockVoice]);
 
 const tabSwitchCountRef = useRef(0);
 
@@ -1249,96 +1357,119 @@ const stopListening = useCallback(() => {
     startListeningRef.current = startListening;
   }, [startListening]);
 
-  const speakSingleLine = useCallback(
-    async (lineText, onDone = null, overrideAssistant = null, preferHindi = false) => {
-      stopListening();
+ 
+const speakSingleLine = useCallback(
+  async (lineText, onDone = null, overrideAssistant = null, preferHindi = false) => {
+    stopListening();
 
-      const cleanLine = String(lineText || "").trim();
-      if (!voiceEnabled || !cleanLine || typeof window === "undefined") {
-        if (typeof onDone === "function") onDone();
+    const cleanLine = String(lineText || "").trim();
+
+    if (!voiceEnabled || !cleanLine || typeof window === "undefined") {
+      setIsSpeaking(false);
+      onDone?.();
+      return;
+    }
+
+    let completed = false;
+
+    const finishSpeech = () => {
+      if (completed) return;
+      completed = true;
+      setIsSpeaking(false);
+      onDone?.();
+    };
+
+    const assistantObj = overrideAssistant || selectedAssistant;
+
+    const fallbackBrowserSpeech = () => {
+      if (!("speechSynthesis" in window)) {
+        finishSpeech();
         return;
       }
 
-      const fallbackBrowserSpeech = () => {
-        if (!("speechSynthesis" in window)) return;
-        try {
-          window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(cleanLine);
-          const assistantObj = overrideAssistant || selectedAssistant;
-          const voice = pickBrowserVoiceForAssistant(
-            assistantObj,
-            availableVoices,
-            preferHindi
-          );
-          if (voice) utter.voice = voice;
-          utter.lang = preferHindi ? "hi-IN" : "en-IN";
-          utter.rate = assistantObj?.rate || 0.96;
-          utter.pitch =
-            PITCH_PRESETS[pitchMode]?.pitch ?? assistantObj?.pitch ?? 1.0;
-
-          utter.onend = () => {
-            setIsSpeaking(false);
-            if (typeof onDone === "function") onDone();
-          };
-          utter.onerror = () => {
-            setIsSpeaking(false);
-            if (typeof onDone === "function") onDone();
-          };
-
-          setIsSpeaking(true);
-          window.speechSynthesis.speak(utter);
-        } catch {
-          setIsSpeaking(false);
-          if (typeof onDone === "function") onDone();
-        }
-      };
-
       try {
-        setIsSpeaking(true);
+        window.speechSynthesis.cancel();
 
-        const response = await fetch(
-          "https://student-management-system-4-hose.onrender.com/api/tts",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              text: cleanLine,
-              assistant: overrideAssistant || selectedAssistant,
-              preferHindi,
-            }),
-          }
+        const utter = new SpeechSynthesisUtterance(cleanLine);
+        const voice = pickBrowserVoiceForAssistant(
+          assistantObj,
+          availableVoices,
+          preferHindi
         );
 
-        if (!response.ok) {
-          throw new Error(`TTS API failed: ${response.status}`);
-        }
+        if (voice) utter.voice = voice;
 
-        const audioBlob = await response.blob();
-        if (!audioBlob.size) {
-          throw new Error("TTS returned empty audio");
-        }
+        utter.lang = preferHindi ? "hi-IN" : "en-IN";
+        utter.rate = assistantObj?.rate || 0.96;
+        utter.pitch =
+          PITCH_PRESETS[pitchMode]?.pitch ??
+          assistantObj?.pitch ??
+          1.0;
 
-        if (avatarRef.current && typeof avatarRef.current.speak === "function") {
-          await avatarRef.current.speak(audioBlob);
-          setIsSpeaking(false);
-          if (typeof onDone === "function") onDone();
-          return;
-        }
+        utter.onstart = () => setIsSpeaking(true);
+        utter.onend = finishSpeech;
+        utter.onerror = finishSpeech;
 
-        fallbackBrowserSpeech();
-      } catch (error) {
-        console.error("Avatar TTS error:", error);
-        fallbackBrowserSpeech();
+        window.speechSynthesis.speak(utter);
+      } catch {
+        finishSpeech();
       }
-    },
-    [
-      stopListening,
-      voiceEnabled,
-      selectedAssistant,
-      availableVoices,
-      pitchMode,
-    ]
-  );
+    };
+
+    try {
+      // Audio generate hone tak Speaking status show nahi hoga.
+      const response = await fetch(
+        "https://student-management-system-4-hose.onrender.com/api/tts",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            text: cleanLine,
+            assistant: assistantObj,
+            preferHindi,
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`TTS API failed: ${response.status}`);
+      }
+
+      const audioBlob = await response.blob();
+
+      if (!audioBlob.size) {
+        throw new Error("TTS returned empty audio");
+      }
+
+      if (
+        avatarRef.current &&
+        typeof avatarRef.current.speak === "function"
+      ) {
+        // Actual audio playback ke time status ON hoga.
+        setIsSpeaking(true);
+
+        await avatarRef.current.speak(audioBlob);
+
+        finishSpeech();
+        return;
+      }
+
+      fallbackBrowserSpeech();
+    } catch (error) {
+      console.error("Avatar TTS error:", error);
+      fallbackBrowserSpeech();
+    }
+  },
+  [
+    stopListening,
+    voiceEnabled,
+    selectedAssistant,
+    availableVoices,
+    pitchMode,
+  ]
+);
 
   useEffect(() => {
     return () => {
@@ -1452,48 +1583,7 @@ const stopListening = useCallback(() => {
     setCheckPopupOpen(true);
   };
 
-  const handleRunSequentialSystemCheck = async () => {
-    setCheckPopupError("");
-    setAllChecksTicked(false);
-
-    setCheckSteps({ internet: "checking", camera: "idle", mic: "idle" });
-    const onlineOk =
-      typeof navigator === "undefined" ? true : Boolean(navigator.onLine);
-    await new Promise((r) => setTimeout(r, 250));
-
-    if (!onlineOk) {
-      setCheckSteps({ internet: "failed", camera: "idle", mic: "idle" });
-      setCheckPopupError(
-        "No internet connection detected. Please connect to the internet and try again."
-      );
-      return;
-    }
-    setCheckSteps({ internet: "passed", camera: "checking", mic: "idle" });
-
-    const camOk = await attachCameraStream();
-    if (!camOk) {
-      setCheckSteps({ internet: "passed", camera: "failed", mic: "idle" });
-      setCheckPopupError(
-        "Camera permission failed. Please allow camera access in your browser."
-      );
-      return;
-    }
-    setCheckSteps({ internet: "passed", camera: "passed", mic: "checking" });
-
-    const micOk = await requestMicPermissionAndUnlockVoice();
-    if (!micOk) {
-      setCheckSteps({ internet: "passed", camera: "passed", mic: "failed" });
-      setCheckPopupError(
-        "Microphone permission failed. Please allow microphone access to speak answers."
-      );
-      return;
-    }
-
-    setCheckSteps({ internet: "passed", camera: "passed", mic: "passed" });
-    setAllChecksTicked(true);
-  };
-
-  const startVivaSession = useCallback(
+const startVivaSession = useCallback(
     async (vivaItem) => {
       if (!vivaItem) return;
       if (
@@ -1592,6 +1682,8 @@ const stopListening = useCallback(() => {
             hydratedViva.subject
         );
         setCurrentQuestion(firstQText);
+        setQuestionVisible(false);
+        setIsSpeaking(false);
 
         setTimeout(() => {
           enterFullscreenSafe();
@@ -1600,12 +1692,16 @@ const stopListening = useCallback(() => {
 
         const greetingLine = hindiMode
           ? `नमस्ते ${studentName || "छात्र"}। मैं ${selectedAssistant.name} हूँ। प्रश्न एक: ${firstQText}`
-          : `Hello ${studentName || "Student"}. I am ${selectedAssistant.name}. Question 1: ${firstQText}`;
+          : `Hello ${studentName || "Student"}. I am ${selectedAssistant.name}. Today I will take your Viva. Get Ready. Let me start with Question 1: ${firstQText}`;
 
         speakSingleLine(
           greetingLine,
           () => {
-            if (startListeningRef.current) startListeningRef.current();
+            setQuestionVisible(true);
+
+            if (startListeningRef.current) {
+              startListeningRef.current();
+            }
           },
           selectedAssistant,
           hindiMode
@@ -1613,7 +1709,18 @@ const stopListening = useCallback(() => {
       } catch (err) {
         exitFullscreenSafe();
         stopCameraStream();
-        setErrorMsg(extractApiError(err, "Unable to start viva."));
+        const status = err?.response?.status;
+        const msg = extractApiError(err, "Unable to start viva.");
+
+        if (status === 403) {
+          setPendingStartViva(vivaItem);
+          setCheckPopupError(msg || "You have your Viva");
+          setAllChecksTicked(false);
+          setCheckPopupOpen(true);
+          return;
+        }
+
+        setErrorMsg(msg);
       } finally {
         setIsGenerating(false);
       }
@@ -1639,7 +1746,6 @@ const stopListening = useCallback(() => {
     setPendingStartViva(null);
     await startVivaSession(vivaToLaunch);
   };
-
   const fetchNextQuestionFromBackend = useCallback(
     async (attId, updatedPairs, nextQNum, vivaMeta) => {
       const studentId = resolveStudentId();
@@ -1735,7 +1841,7 @@ const stopListening = useCallback(() => {
 
         const endLine = hindiMode
           ? `मौखिक परीक्षा पूर्ण हुई। आपका कुल अंक ${totalEarned} है।`
-          : `Viva completed. Your total score is ${totalEarned}.`;
+          : `Vaiva completed. Your total score is ${totalEarned}.`;
 
         speakSingleLine(endLine, null, selectedAssistant, hindiMode);
       } catch (err) {
@@ -1909,9 +2015,10 @@ const stopListening = useCallback(() => {
           return;
         }
 
-        setQuestionNumber(nextResult.questionNumber);
-        setCurrentTopic(nextResult.topic);
-        setCurrentQuestion(nextResult.question);
+        setQuestionVisible(false);
+setQuestionNumber(nextResult.questionNumber);
+setCurrentTopic(nextResult.topic);
+setCurrentQuestion(nextResult.question);
         setAnswerText("");
         setLiveTranscript("");
         committedSpeechRef.current = "";
@@ -1927,8 +2034,12 @@ const stopListening = useCallback(() => {
             speakSingleLine(
               nextQSpeech,
               () => {
-                if (startListeningRef.current) startListeningRef.current();
-              },
+  setQuestionVisible(true);
+
+  if (startListeningRef.current) {
+    startListeningRef.current();
+  }
+},
               selectedAssistant,
               hindiMode
             );
@@ -2015,8 +2126,8 @@ const stopListening = useCallback(() => {
         if (switchCountRef.current === 1) {
           setProctorWarning(
             isHindiSubjectViva(activeViva)
-              ? "चेतावनी 1/2: परीक्षा के दौरान टैब या विंडो न बदलें। दोबारा स्विच करने पर मौखिक परीक्षा स्वतः सबमिट हो जाएगी।"
-              : "Warning 1/2: Do not switch tabs or leave the exam window. One more switch will auto-submit your viva."
+              ? "चेतावनी 1/2: परीक्षा के दौरान टैब या विंडो न बदलें।"
+              : "Warning 1/2: Do not switch tabs "
           );
         } else {
           setTerminatedByProctor(true);
@@ -2376,7 +2487,7 @@ const stopListening = useCallback(() => {
                 color: "#fde68a",
                 borderRadius: "12px",
                 padding: "10px 14px",
-                fontSize: "13px",
+                fontSize: "18px",
                 marginBottom: "12px",
               }}
             >
@@ -2405,9 +2516,9 @@ const stopListening = useCallback(() => {
                 marginBottom: "14px",
               }}
             >
-              <AssistantAvatarCardArt
+             <AssistantAvatarCardArt
   assistant={selectedAssistant}
-  size={68}
+  size={100}
   isSpeaking={isSpeaking}
   avatarRef={avatarRef}
 />
@@ -2496,11 +2607,19 @@ const stopListening = useCallback(() => {
                   color: "#ffffff",
                 }}
               >
-                {isGenerating
-                  ? isHindiViva
-                    ? "अगला प्रश्न तैयार किया जा रहा है..."
-                    : "Preparing next question..."
-                  : currentQuestion}
+               {isGenerating
+  ? isHindiViva
+    ? "अगला प्रश्न तैयार किया जा रहा है..."
+    : "Preparing next question..."
+  : questionVisible
+    ? currentQuestion
+    : isSpeaking
+      ? isHindiViva
+        ? "शिक्षक बोल रहे हैं...."
+        : "Teacher is Speaking..."
+      : isHindiViva
+        ? "कृपया प्रतीक्षा करें...."
+        : "Please Wait..."}
               </div>
             </div>
 
@@ -3180,15 +3299,30 @@ const stopListening = useCallback(() => {
                 color: "#cbd5e1",
               }}
             >
-              <div>
-                <strong>1. Internet:</strong> {checkSteps.internet}
-              </div>
-              <div>
-                <strong>2. Camera:</strong> {checkSteps.camera}
-              </div>
-              <div>
-                <strong>3. Microphone:</strong> {checkSteps.mic}
-              </div>
+             <div className="sv-viva-grid">
+  {CHECK_STEP_ITEMS.map(({ key, title, icon }) => {
+    const status = checkSteps?.[key] || "idle";
+    const meta = CHECK_STEP_META[status] || CHECK_STEP_META.idle;
+    return (
+      <div
+        key={key}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "12px 14px",
+          borderRadius: "12px",
+          background: meta.bg,
+          border: `1px solid ${meta.border}`,
+          boxShadow: meta.glow,
+        }}
+      >
+        <span style={{ fontWeight: 600 }}>{icon} {title}</span>
+        <span style={{ color: meta.color, fontWeight: 700 }}>{meta.emoji} {meta.label}</span>
+      </div>
+    );
+  })}
+</div>
             </div>
 
             {checkPopupError && (

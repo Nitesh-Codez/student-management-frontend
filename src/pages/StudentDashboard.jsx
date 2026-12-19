@@ -1993,7 +1993,7 @@ try {
             { to: "drop-apply", icon: <FaComments />, label: "Apply Drop", active: location.pathname.includes("drop-apply") },
             { to: "verifying-identity", icon: <FaComments />, label: "Exams Viva", active: location.pathname.includes("interview-english-practice") },
             { to: "students-meeting", icon: <FaComments />, label: "Meetings", active: location.pathname.includes("students-meeting") },
-            { to: "ai-interview", icon: <FaComments />, label: "AI Communication", active: location.pathname.includes("students-meeting") },
+            { to: "ai-interview", icon: <FaComments />, label: "Communication Help", active: location.pathname.includes("students-meeting") },
 
           ].map((item) => (
             <Link 
