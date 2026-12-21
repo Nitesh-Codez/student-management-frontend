@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import api from "../services/api";
 
+const serifFont = `'Georgia', 'Times New Roman', serif`;
+
 const SUBJECT_LIST = [
   "Hindi",
   "English",
@@ -39,6 +41,7 @@ const STOP_WORDS = new Set([
   "notes",
   "note",
   "pdf",
+  "video",
   "lecture",
   "lec",
   "topic",
@@ -65,23 +68,15 @@ const normalizeSubject = (raw) => {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 };
 
-// Normalizes chapter titles so minor spelling/word differences group together
 const getCanonicalChapterSignature = (rawTitle) => {
   if (!rawTitle) return "untitled";
   const tokens = String(rawTitle)
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
-    .map((t) => {
-      // Singularize simple trailing 's' (e.g., blocks -> block, elements -> element)
-      if (t.length > 3 && t.endsWith("s")) {
-        return t.slice(0, -1);
-      }
-      return t;
-    })
+    .map((t) => (t.length > 3 && t.endsWith("s") ? t.slice(0, -1) : t))
     .filter((t) => t && !STOP_WORDS.has(t));
 
-  // Deduplicate and sort tokens so word-order variants like "d and f" vs "f and d" match
   const uniqueSorted = [...new Set(tokens)].sort();
   return uniqueSorted.join("_") || String(rawTitle).trim().toLowerCase();
 };
@@ -98,39 +93,180 @@ const getSubjectIcon = (sub) => {
   return SUBJECT_ICONS[key] || "📘";
 };
 
+const isVideoItem = (item) =>
+  item?.type === "video" ||
+  item?.material_type === "video" ||
+  Boolean(item?.video_url || item?.youtube_url);
+
+const ChapterGroupCard = ({
+  group,
+  getDownloadUrl,
+  onOpenClass,
+  onOpenSubject,
+  onOpenEdit,
+  onOpenGroupRename,
+  onDelete,
+  deletingId,
+}) => {
+  const hasMultiple = group.files.length > 1;
+
+  return (
+    <div style={styles.chapterCard}>
+      <div>
+        <div style={styles.chapterCardHeader}>
+          <div style={styles.chapterTitleWrap}>
+            <span style={styles.chapterIcon}>
+              {getSubjectIcon(group.subject)}
+            </span>
+            <div>
+              <h3 style={styles.chapterTitle}>{group.title}</h3>
+              <div style={styles.metaBadges}>
+                <button
+                  type="button"
+                  onClick={onOpenClass}
+                  style={styles.miniFolderTag}
+                >
+                  Class {group.class_name}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSubject}
+                  style={styles.miniSubjectTag}
+                >
+                  {group.subject}
+                </button>
+                {hasMultiple && (
+                  <span style={styles.multiTag}>
+                    {group.files.length} items grouped
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {hasMultiple && (
+            <button
+              type="button"
+              onClick={() => onOpenGroupRename(group)}
+              style={styles.renameAllBtn}
+            >
+              Rename All
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div style={styles.pdfStack}>
+        {group.files.map((item, idx) => {
+          const id = item._id || item.id || idx;
+          const video = isVideoItem(item);
+          const videoLink = item.video_url || item.youtube_url || item.file_path;
+
+          return (
+            <div key={id} style={styles.pdfRow}>
+              <div style={styles.pdfRowInfo}>
+                <span style={styles.pdfDocIcon}>{video ? "🎥" : "📄"}</span>
+                <div style={styles.pdfTitleCol}>
+                  <span style={styles.pdfPartLabel}>
+                    {item.title || `Item ${idx + 1}`}
+                  </span>
+                  <span style={styles.originalVariantText}>
+                    {video ? "Video Lecture" : "PDF Material"}
+                  </span>
+                </div>
+              </div>
+
+              <div style={styles.actionGroup}>
+                {video ? (
+                  videoLink && (
+                    <a
+                      href={videoLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={styles.btnView}
+                    >
+                      Watch
+                    </a>
+                  )
+                ) : (
+                  <>
+                    {item.file_path && (
+                      <a
+                        href={item.file_path}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={styles.btnView}
+                      >
+                        View
+                      </a>
+                    )}
+                    {getDownloadUrl(item) && (
+                      <a
+                        href={getDownloadUrl(item)}
+                        download
+                        style={styles.btnDownload}
+                      >
+                        Download
+                      </a>
+                    )}
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onOpenEdit(item)}
+                  style={styles.btnEdit}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingId === (item._id || item.id)}
+                  onClick={() => onDelete(item)}
+                  style={styles.btnDelete}
+                >
+                  {deletingId === (item._id || item.id) ? "..." : "Delete"}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 const AdminStudyMaterial = () => {
-  // ================= DATA STATES =================
   const [classes, setClasses] = useState([]);
   const [allMaterials, setAllMaterials] = useState([]);
 
-  // ================= HIERARCHY & FILTER STATES =================
   const [selectedClass, setSelectedClass] = useState("");
   const [selectedSubjectFolder, setSelectedSubjectFolder] = useState("");
   const [filterSubject, setFilterSubject] = useState("All");
+  const [typeFilter, setTypeFilter] = useState("all"); // "all" | "pdf" | "video"
   const [search, setSearch] = useState("");
-  const [viewMode, setViewMode] = useState("grid"); // "grid" | "list"
+  const [viewMode, setViewMode] = useState("grid");
 
-  // ================= UPLOAD FORM STATES =================
+  const [uploadMode, setUploadMode] = useState("pdf"); // "pdf" | "video"
   const [uploadClass, setUploadClass] = useState("");
   const [uploadSubject, setUploadSubject] = useState("");
   const [title, setTitle] = useState("");
   const [file, setFile] = useState(null);
+  const [videoUrl, setVideoUrl] = useState("");
 
-  // ================= STATUS STATES =================
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [message, setMessage] = useState({ type: "", text: "" });
 
-  // ================= SINGLE PDF EDIT MODAL STATES =================
   const [editingItem, setEditingItem] = useState(null);
   const [editTitle, setEditTitle] = useState("");
   const [editClass, setEditClass] = useState("");
   const [editSubject, setEditSubject] = useState("");
+  const [editVideoUrl, setEditVideoUrl] = useState("");
   const [editFile, setEditFile] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // ================= GROUP CHAPTER RENAME MODAL STATES =================
   const [renamingGroup, setRenamingGroup] = useState(null);
   const [groupNewTitle, setGroupNewTitle] = useState("");
   const [savingGroupRename, setSavingGroupRename] = useState(false);
@@ -203,22 +339,17 @@ const AdminStudyMaterial = () => {
     }
   };
 
-  // ================= NAVIGATION HANDLERS =================
   const handleOpenClassFolder = (cls) => {
     setSelectedClass(cls);
     setSelectedSubjectFolder("");
     setFilterSubject("All");
-    if (cls) {
-      setUploadClass(cls);
-    }
+    if (cls) setUploadClass(cls);
   };
 
   const handleOpenSubjectFolder = (sub) => {
     setSelectedSubjectFolder(sub);
     setFilterSubject(sub);
-    if (sub) {
-      setUploadSubject(sub);
-    }
+    if (sub) setUploadSubject(sub);
   };
 
   const handleBackStep = () => {
@@ -236,10 +367,10 @@ const AdminStudyMaterial = () => {
     setSelectedClass("");
     setSelectedSubjectFolder("");
     setFilterSubject("All");
+    setTypeFilter("all");
     setSearch("");
   };
 
-  // ================= UPLOAD (POST /upload) =================
   const handleUpload = async (e) => {
     e.preventDefault();
     const targetClass = uploadClass || selectedClass;
@@ -247,11 +378,21 @@ const AdminStudyMaterial = () => {
       uploadSubject || selectedSubjectFolder
     );
 
-    if (!targetClass || !targetSubject || !title.trim() || !file) {
+    if (!targetClass || !targetSubject || !title.trim()) {
       setMessage({
         type: "error",
-        text: "Please select Class, Subject, Title, and PDF file.",
+        text: "Please select Class, Subject, and Title.",
       });
+      return;
+    }
+
+    if (uploadMode === "pdf" && !file) {
+      setMessage({ type: "error", text: "Please choose a PDF file." });
+      return;
+    }
+
+    if (uploadMode === "video" && !videoUrl.trim()) {
+      setMessage({ type: "error", text: "Please enter a Video URL." });
       return;
     }
 
@@ -259,47 +400,67 @@ const AdminStudyMaterial = () => {
       setUploading(true);
       setMessage({ type: "", text: "" });
 
-      const formData = new FormData();
-      formData.append("title", title.trim());
-      formData.append("class_name", targetClass);
-      formData.append("subject", targetSubject);
-      formData.append("file", file);
-
-      const res = await api.post("/api/study-material/upload", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-
-      if (res.data?.success !== false) {
-        setMessage({
-          type: "success",
-          text: `Uploaded "${title.trim()}" into Class ${targetClass} / ${targetSubject}.`,
+      if (uploadMode === "video") {
+        const res = await api.post("/api/study-material/video", {
+          title: title.trim(),
+          class_name: targetClass,
+          subject: targetSubject,
+          video_url: videoUrl.trim(),
         });
-        setTitle("");
-        setFile(null);
-        const fileEl = document.getElementById("pdfUploadInput");
-        if (fileEl) fileEl.value = "";
 
-        await fetchAllMaterials(classes);
-        setSelectedClass(targetClass);
-        setSelectedSubjectFolder(targetSubject);
-        setFilterSubject(targetSubject);
+        if (res.data?.success !== false) {
+          setMessage({
+            type: "success",
+            text:
+              res.data?.message ||
+              `Video "${title.trim()}" added to Class ${targetClass} / ${targetSubject}.`,
+          });
+          setTitle("");
+          setVideoUrl("");
+        }
+      } else {
+        const formData = new FormData();
+        formData.append("title", title.trim());
+        formData.append("class_name", targetClass);
+        formData.append("subject", targetSubject);
+        formData.append("file", file);
+
+        const res = await api.post("/api/study-material/upload", formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+
+        if (res.data?.success !== false) {
+          setMessage({
+            type: "success",
+            text: `Uploaded "${title.trim()}" into Class ${targetClass} / ${targetSubject}.`,
+          });
+          setTitle("");
+          setFile(null);
+          const fileEl = document.getElementById("pdfUploadInput");
+          if (fileEl) fileEl.value = "";
+        }
       }
+
+      await fetchAllMaterials(classes);
+      setSelectedClass(targetClass);
+      setSelectedSubjectFolder(targetSubject);
+      setFilterSubject(targetSubject);
     } catch (err) {
       setMessage({
         type: "error",
-        text: err.response?.data?.message || "Upload failed. Please try again.",
+        text: err.response?.data?.message || "Operation failed. Please try again.",
       });
     } finally {
       setUploading(false);
     }
   };
 
-  // ================= SINGLE PDF EDIT (PUT /:id) =================
   const openEditModal = (item) => {
     setEditingItem(item);
     setEditTitle(item.title || "");
     setEditClass(item.class_name || "");
     setEditSubject(normalizeSubject(item.subject));
+    setEditVideoUrl(item.video_url || item.youtube_url || "");
     setEditFile(null);
   };
 
@@ -308,6 +469,7 @@ const AdminStudyMaterial = () => {
     setEditTitle("");
     setEditClass("");
     setEditSubject("");
+    setEditVideoUrl("");
     setEditFile(null);
   };
 
@@ -321,35 +483,31 @@ const AdminStudyMaterial = () => {
       return;
     }
 
-    if (!editTitle.trim() || !editClass || !editSubject) {
-      setMessage({
-        type: "error",
-        text: "Title, Class, and Subject are required.",
-      });
-      return;
-    }
-
     try {
       setSavingEdit(true);
       setMessage({ type: "", text: "" });
 
-      const formData = new FormData();
-      formData.append("title", editTitle.trim());
-      formData.append("class_name", editClass);
-      formData.append("subject", normalizeSubject(editSubject));
-      if (editFile) {
-        formData.append("file", editFile);
+      let res;
+      if (isVideoItem(editingItem)) {
+        res = await api.put(`/api/study-material/${id}`, {
+          title: editTitle.trim(),
+          class_name: editClass,
+          subject: normalizeSubject(editSubject),
+          video_url: editVideoUrl.trim(),
+        });
+      } else {
+        const formData = new FormData();
+        formData.append("title", editTitle.trim());
+        formData.append("class_name", editClass);
+        formData.append("subject", normalizeSubject(editSubject));
+        if (editFile) formData.append("file", editFile);
+        res = await api.put(`/api/study-material/${id}`, formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
       }
 
-      const res = await api.put(`/api/study-material/${id}`, formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-
       if (res.data?.success !== false) {
-        setMessage({
-          type: "success",
-          text: "Material updated successfully.",
-        });
+        setMessage({ type: "success", text: "Material updated successfully." });
         closeEditModal();
         await fetchAllMaterials(classes);
       }
@@ -363,7 +521,6 @@ const AdminStudyMaterial = () => {
     }
   };
 
-  // ================= RENAME ALL PDFs IN CHAPTER GROUP =================
   const openGroupRenameModal = (group) => {
     setRenamingGroup(group);
     setGroupNewTitle(group.title || "");
@@ -383,41 +540,35 @@ const AdminStudyMaterial = () => {
       setMessage({ type: "", text: "" });
 
       await Promise.all(
-        renamingGroup.files.map((pdfItem) => {
-          const id = pdfItem._id || pdfItem.id;
+        renamingGroup.files.map((item) => {
+          const id = item._id || item.id;
           return api.put(`/api/study-material/${id}`, {
             title: groupNewTitle.trim(),
-            class_name: pdfItem.class_name,
-            subject: normalizeSubject(pdfItem.subject),
+            class_name: item.class_name,
+            subject: normalizeSubject(item.subject),
           });
         })
       );
 
       setMessage({
         type: "success",
-        text: `Updated ${renamingGroup.files.length} PDFs to "${groupNewTitle.trim()}".`,
+        text: `Updated ${renamingGroup.files.length} items to "${groupNewTitle.trim()}".`,
       });
       closeGroupRenameModal();
       await fetchAllMaterials(classes);
     } catch (err) {
       setMessage({
         type: "error",
-        text:
-          err.response?.data?.message ||
-          "Could not update all files in this chapter.",
+        text: err.response?.data?.message || "Could not update all items.",
       });
     } finally {
       setSavingGroupRename(false);
     }
   };
 
-  // ================= DELETE (DELETE /:id) =================
   const handleDeleteMaterial = async (item) => {
     const id = item._id || item.id;
-    if (!id) {
-      setMessage({ type: "error", text: "Material ID missing." });
-      return;
-    }
+    if (!id) return;
 
     const ok = window.confirm(
       `Delete "${item.title}" from Class ${item.class_name} (${normalizeSubject(
@@ -429,13 +580,9 @@ const AdminStudyMaterial = () => {
     try {
       setDeletingId(id);
       setMessage({ type: "", text: "" });
-
       const res = await api.delete(`/api/study-material/${id}`);
       if (res.data?.success !== false) {
-        setMessage({
-          type: "success",
-          text: `Deleted "${item.title}".`,
-        });
+        setMessage({ type: "success", text: `Deleted "${item.title}".` });
         await fetchAllMaterials(classes);
       }
     } catch (err) {
@@ -448,7 +595,6 @@ const AdminStudyMaterial = () => {
     }
   };
 
-  // ================= COMPUTED FOLDER & CHAPTER GROUP DATA =================
   const getDownloadUrl = (item) => {
     if (item.storage_type === "cloudinary" && item.file_path) {
       return `${item.file_path}?fl_attachment=true`;
@@ -457,25 +603,25 @@ const AdminStudyMaterial = () => {
   };
 
   const classScopedMaterials = useMemo(() => {
-    if (!selectedClass) return allMaterials;
-    return allMaterials.filter(
-      (m) => String(m.class_name) === String(selectedClass)
-    );
-  }, [allMaterials, selectedClass]);
+    const base = !selectedClass
+      ? allMaterials
+      : allMaterials.filter(
+          (m) => String(m.class_name) === String(selectedClass)
+        );
+    if (typeFilter === "video") return base.filter(isVideoItem);
+    if (typeFilter === "pdf") return base.filter((m) => !isVideoItem(m));
+    return base;
+  }, [allMaterials, selectedClass, typeFilter]);
 
   const availableSubjectFolders = useMemo(() => {
     const map = new Map();
-
     classScopedMaterials.forEach((item) => {
       const normSub = normalizeSubject(item.subject);
-      if (!map.has(normSub)) {
-        map.set(normSub, []);
-      }
+      if (!map.has(normSub)) map.set(normSub, []);
       map.get(normSub).push(item);
     });
 
     const q = search.toLowerCase().trim();
-
     return Array.from(map.entries())
       .map(([subjectName, items]) => {
         const chapterMap = new Map();
@@ -483,15 +629,13 @@ const AdminStudyMaterial = () => {
           const cKey = getChapterGroupKey(it);
           chapterMap.set(cKey, (chapterMap.get(cKey) || 0) + 1);
         });
-        const multiFileChapterCount = Array.from(chapterMap.values()).filter(
-          (c) => c > 1
-        ).length;
-
         return {
           subject: subjectName,
           items,
           fileCount: items.length,
-          multiFileChapterCount,
+          multiFileChapterCount: Array.from(chapterMap.values()).filter(
+            (c) => c > 1
+          ).length,
         };
       })
       .filter((entry) => entry.fileCount > 0)
@@ -509,7 +653,6 @@ const AdminStudyMaterial = () => {
       .sort((a, b) => a.subject.localeCompare(b.subject));
   }, [classScopedMaterials, search]);
 
-  // Group matching files by canonical chapter key so same/variant chapter titles stay in 1 card
   const groupedChapterEntries = useMemo(() => {
     const q = search.toLowerCase().trim();
     const activeSub = selectedSubjectFolder || filterSubject;
@@ -520,13 +663,11 @@ const AdminStudyMaterial = () => {
         !activeSub ||
         activeSub === "All" ||
         normSub.toLowerCase() === activeSub.toLowerCase();
-
       const matchesSearch =
         !q ||
         item.title?.toLowerCase().includes(q) ||
         normSub.toLowerCase().includes(q) ||
         String(item.class_name || "").toLowerCase().includes(q);
-
       return matchesSub && matchesSearch;
     });
 
@@ -536,7 +677,6 @@ const AdminStudyMaterial = () => {
       if (!groupsMap.has(key)) {
         groupsMap.set(key, {
           key,
-          // Pick cleanest / longest descriptive title as group heading
           title: item.title || "Untitled Chapter",
           class_name: item.class_name,
           subject: normalizeSubject(item.subject),
@@ -564,29 +704,25 @@ const AdminStudyMaterial = () => {
     if (selectedSubjectFolder || filterSubject !== "All" || search.trim()) {
       return "files";
     }
-    if (selectedClass) {
-      return "subjects";
-    }
+    if (selectedClass) return "subjects";
     return "classes";
   }, [selectedClass, selectedSubjectFolder, filterSubject, search]);
 
   return (
     <div style={styles.page}>
-      {/* ================= TOP HEADER ================= */}
       <header style={styles.topHeader}>
         <div style={styles.brandLeft}>
           <div style={styles.brandIcon}>📂</div>
           <div>
             <div style={styles.brandTitle}>Smart Student Library</div>
             <div style={styles.brandSub}>
-              Class Folders → Active Subject Folders → Chapter PDFs
+              Class Folders → Active Subject Folders → Chapter PDFs & Videos
             </div>
           </div>
         </div>
         <div style={styles.adminPill}>Administrator</div>
       </header>
 
-      {/* ================= SEPARATE CLASS SELECTOR BAR ================= */}
       <section style={styles.classSelectorStrip}>
         <div style={styles.selectorInner}>
           <div style={styles.selectorLabelGroup}>
@@ -617,8 +753,8 @@ const AdminStudyMaterial = () => {
                 onClick={() => handleOpenClassFolder("")}
                 style={{
                   ...styles.quickClassBtn,
-                  background: !selectedClass ? "#1e293b" : "#ffffff",
-                  color: !selectedClass ? "#ffffff" : "#1e293b",
+                  background: !selectedClass ? "#1e1b4b" : "#ffffff",
+                  color: !selectedClass ? "#ffffff" : "#111827",
                 }}
               >
                 All Classes
@@ -633,7 +769,7 @@ const AdminStudyMaterial = () => {
                     style={{
                       ...styles.quickClassBtn,
                       background: active ? "#1d4ed8" : "#ffffff",
-                      color: active ? "#ffffff" : "#1e293b",
+                      color: active ? "#ffffff" : "#111827",
                     }}
                   >
                     Class {cls}
@@ -645,17 +781,14 @@ const AdminStudyMaterial = () => {
         </div>
       </section>
 
-      {/* ================= STATUS MESSAGE ================= */}
       {message.text && (
         <div style={styles.messageWrap}>
           <div
             style={{
               ...styles.messageBox,
-              background:
-                message.type === "success" ? "#ecfdf5" : "#fef2f2",
+              background: message.type === "success" ? "#ecfdf5" : "#fef2f2",
               color: message.type === "success" ? "#065f46" : "#991b1b",
-              borderColor:
-                message.type === "success" ? "#6ee7b7" : "#fca5a5",
+              borderColor: message.type === "success" ? "#6ee7b7" : "#fca5a5",
             }}
           >
             <span>{message.text}</span>
@@ -670,15 +803,40 @@ const AdminStudyMaterial = () => {
         </div>
       )}
 
-      {/* ================= MAIN TWO-COLUMN WORKSPACE ================= */}
       <main style={styles.workspace}>
-        {/* LEFT PANEL: UPLOAD FORM */}
         <aside style={styles.uploadPanel}>
           <div style={styles.panelHead}>
             <h2 style={styles.panelHeading}>Upload New Material</h2>
             <p style={styles.panelDesc}>
-              Same or matching chapter PDFs stay grouped in one card.
+              Upload PDFs or add video lectures into a chapter group.
             </p>
+          </div>
+
+          <div style={{ display: "flex", gap: "8px", marginBottom: "12px" }}>
+            <button
+              type="button"
+              onClick={() => setUploadMode("pdf")}
+              style={{
+                ...styles.quickClassBtn,
+                flex: 1,
+                background: uploadMode === "pdf" ? "#1d4ed8" : "#ffffff",
+                color: uploadMode === "pdf" ? "#ffffff" : "#111827",
+              }}
+            >
+              📄 PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadMode("video")}
+              style={{
+                ...styles.quickClassBtn,
+                flex: 1,
+                background: uploadMode === "video" ? "#1d4ed8" : "#ffffff",
+                color: uploadMode === "video" ? "#ffffff" : "#111827",
+              }}
+            >
+              🎥 Video
+            </button>
           </div>
 
           <form onSubmit={handleUpload} style={styles.form}>
@@ -728,42 +886,56 @@ const AdminStudyMaterial = () => {
               />
             </div>
 
-            <div style={styles.field}>
-              <label style={styles.label}>PDF DOCUMENT</label>
-              <label htmlFor="pdfUploadInput" style={styles.filePicker}>
-                <span>📄</span>
-                <div style={styles.filePickerText}>
-                  <strong>{file ? file.name : "Choose PDF File"}</strong>
-                  <small>
-                    {file
-                      ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
-                      : "PDF format only"}
-                  </small>
-                </div>
-              </label>
-              <input
-                id="pdfUploadInput"
-                type="file"
-                accept="application/pdf"
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
-                style={{ display: "none" }}
-              />
-            </div>
+            {uploadMode === "pdf" ? (
+              <div style={styles.field}>
+                <label style={styles.label}>PDF DOCUMENT</label>
+                <label htmlFor="pdfUploadInput" style={styles.filePicker}>
+                  <span>📄</span>
+                  <div style={styles.filePickerText}>
+                    <strong>{file ? file.name : "Choose PDF File"}</strong>
+                    <small>
+                      {file
+                        ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
+                        : "PDF format only"}
+                    </small>
+                  </div>
+                </label>
+                <input
+                  id="pdfUploadInput"
+                  type="file"
+                  accept="application/pdf"
+                  onChange={(e) => setFile(e.target.files?.[0] || null)}
+                  style={{ display: "none" }}
+                />
+              </div>
+            ) : (
+              <div style={styles.field}>
+                <label style={styles.label}>VIDEO URL</label>
+                <input
+                  type="url"
+                  value={videoUrl}
+                  onChange={(e) => setVideoUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=..."
+                  style={styles.input}
+                  required
+                />
+              </div>
+            )}
 
             <button
               type="submit"
               disabled={uploading}
-              style={{
-                ...styles.submitBtn,
-                opacity: uploading ? 0.7 : 1,
-              }}
+              style={{ ...styles.submitBtn, opacity: uploading ? 0.7 : 1 }}
             >
-              {uploading ? "Uploading..." : "Upload to Folder"}
+              {uploading
+                ? "Saving..."
+                : uploadMode === "video"
+                ? "Add Video"
+                : "Upload to Folder"}
             </button>
           </form>
         </aside>
 
-        {/* RIGHT PANEL: FOLDER EXPLORER */}
         <section style={styles.explorerPanel}>
           <div style={styles.explorerHeader}>
             <div style={styles.navLeft}>
@@ -815,33 +987,55 @@ const AdminStudyMaterial = () => {
               </div>
             </div>
 
-            <div style={styles.viewSwitch}>
-              <button
-                type="button"
-                onClick={() => setViewMode("grid")}
-                style={{
-                  ...styles.switchBtn,
-                  background: viewMode === "grid" ? "#1e293b" : "transparent",
-                  color: viewMode === "grid" ? "#ffffff" : "#334155",
-                }}
-              >
-                Grid View
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("list")}
-                style={{
-                  ...styles.switchBtn,
-                  background: viewMode === "list" ? "#1e293b" : "transparent",
-                  color: viewMode === "list" ? "#ffffff" : "#334155",
-                }}
-              >
-                List View
-              </button>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <div style={styles.viewSwitch}>
+                {[
+                  { key: "all", label: "All" },
+                  { key: "pdf", label: "PDFs" },
+                  { key: "video", label: "Videos" },
+                ].map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setTypeFilter(t.key)}
+                    style={{
+                      ...styles.switchBtn,
+                      background: typeFilter === t.key ? "#1d4ed8" : "#ffffff",
+                      color: typeFilter === t.key ? "#ffffff" : "#111827",
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div style={styles.viewSwitch}>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("grid")}
+                  style={{
+                    ...styles.switchBtn,
+                    background: viewMode === "grid" ? "#1e1b4b" : "#ffffff",
+                    color: viewMode === "grid" ? "#ffffff" : "#111827",
+                  }}
+                >
+                  Grid View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("list")}
+                  style={{
+                    ...styles.switchBtn,
+                    background: viewMode === "list" ? "#1e1b4b" : "#ffffff",
+                    color: viewMode === "list" ? "#ffffff" : "#111827",
+                  }}
+                >
+                  List View
+                </button>
+              </div>
             </div>
           </div>
 
-          {/* SEARCH INPUT */}
           <div style={styles.searchRow}>
             <input
               type="text"
@@ -854,14 +1048,13 @@ const AdminStudyMaterial = () => {
               <button
                 type="button"
                 onClick={() => setSearch("")}
-                style={styles.clearBtn}
+                style={styles.closeBtn}
               >
                 ×
               </button>
             )}
           </div>
 
-          {/* SUBJECT FILTER BAR: ONLY ACTIVE SUBJECTS WITH MATERIALS */}
           {availableSubjectFolders.length > 0 && (
             <div style={styles.subjectFilterBar}>
               <button
@@ -874,15 +1067,15 @@ const AdminStudyMaterial = () => {
                   ...styles.subjectChip,
                   background:
                     !selectedSubjectFolder && filterSubject === "All"
-                      ? "#1e293b"
-                      : "#f1f5f9",
+                      ? "#1e1b4b"
+                      : "#f8fafc",
                   color:
                     !selectedSubjectFolder && filterSubject === "All"
                       ? "#ffffff"
-                      : "#1e293b",
+                      : "#111827",
                 }}
               >
-                All ({classScopedMaterials.length})
+                All <span style={styles.chipCount}>{classScopedMaterials.length}</span>
               </button>
 
               {availableSubjectFolders.map((entry) => {
@@ -897,8 +1090,8 @@ const AdminStudyMaterial = () => {
                     onClick={() => handleOpenSubjectFolder(entry.subject)}
                     style={{
                       ...styles.subjectChip,
-                      background: isSelected ? "#1d4ed8" : "#f1f5f9",
-                      color: isSelected ? "#ffffff" : "#1e293b",
+                      background: isSelected ? "#1d4ed8" : "#f8fafc",
+                      color: isSelected ? "#ffffff" : "#111827",
                     }}
                   >
                     <span>{getSubjectIcon(entry.subject)}</span>
@@ -910,7 +1103,6 @@ const AdminStudyMaterial = () => {
             </div>
           )}
 
-          {/* ================= STAGE CONTENT ================= */}
           {loading ? (
             <div style={styles.emptyState}>Loading library folders...</div>
           ) : explorerStage === "classes" ? (
@@ -938,10 +1130,8 @@ const AdminStudyMaterial = () => {
                       <div style={styles.folderIconBig}>📁</div>
                       <div style={styles.folderCardTitle}>Class {cls}</div>
                       <div style={styles.folderCardMeta}>
-                        {uniqueSubs}{" "}
-                        {uniqueSubs === 1 ? "Subject" : "Subjects"} •{" "}
-                        {clsItems.length}{" "}
-                        {clsItems.length === 1 ? "File" : "Files"}
+                        {uniqueSubs} {uniqueSubs === 1 ? "Subject" : "Subjects"} •{" "}
+                        {clsItems.length} {clsItems.length === 1 ? "Item" : "Items"}
                       </div>
                     </button>
                   );
@@ -967,8 +1157,7 @@ const AdminStudyMaterial = () => {
                       {getSubjectIcon(entry.subject)} {entry.subject}
                     </div>
                     <div style={styles.folderCardMeta}>
-                      {entry.fileCount}{" "}
-                      {entry.fileCount === 1 ? "file" : "files"}
+                      {entry.fileCount} {entry.fileCount === 1 ? "item" : "items"}
                       {entry.multiFileChapterCount > 0 &&
                         ` • ${entry.multiFileChapterCount} grouped chapter(s)`}
                     </div>
@@ -978,7 +1167,7 @@ const AdminStudyMaterial = () => {
             )
           ) : groupedChapterEntries.length === 0 ? (
             <div style={styles.emptyState}>
-              No PDF files found in this selection.
+              No materials found in this selection.
             </div>
           ) : (
             <div
@@ -986,7 +1175,7 @@ const AdminStudyMaterial = () => {
                 ...styles.filesContainer,
                 gridTemplateColumns:
                   viewMode === "grid"
-                    ? "repeat(auto-fill, minmax(300px, 1fr))"
+                    ? "repeat(auto-fill, minmax(310px, 1fr))"
                     : "1fr",
               }}
             >
@@ -997,8 +1186,8 @@ const AdminStudyMaterial = () => {
                   getDownloadUrl={getDownloadUrl}
                   onOpenClass={() => handleOpenClassFolder(group.class_name)}
                   onOpenSubject={() => handleOpenSubjectFolder(group.subject)}
-                  onEdit={openEditModal}
-                  onRenameGroup={() => openGroupRenameModal(group)}
+                  onOpenEdit={openEditModal}
+                  onOpenGroupRename={openGroupRenameModal}
                   onDelete={handleDeleteMaterial}
                   deletingId={deletingId}
                 />
@@ -1008,10 +1197,9 @@ const AdminStudyMaterial = () => {
         </section>
       </main>
 
-      {/* ================= EDIT SINGLE PDF MODAL (PUT /:id) ================= */}
       {editingItem && (
-        <div style={styles.modalOverlay} onClick={closeEditModal}>
-          <div style={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+        <div style={styles.modalOverlay}>
+          <div style={styles.modalBox}>
             <div style={styles.modalTop}>
               <h3 style={styles.modalHeading}>Edit Study Material</h3>
               <button
@@ -1022,7 +1210,6 @@ const AdminStudyMaterial = () => {
                 ×
               </button>
             </div>
-
             <form onSubmit={handleUpdateMaterial} style={styles.form}>
               <div style={styles.field}>
                 <label style={styles.label}>TITLE</label>
@@ -1044,7 +1231,6 @@ const AdminStudyMaterial = () => {
                     style={styles.input}
                     required
                   >
-                    <option value="">Select Class</option>
                     {classes.map((cls) => (
                       <option key={cls} value={cls}>
                         Class {cls}
@@ -1061,7 +1247,6 @@ const AdminStudyMaterial = () => {
                     style={styles.input}
                     required
                   >
-                    <option value="">Select Subject</option>
                     {SUBJECT_LIST.map((sub) => (
                       <option key={sub} value={sub}>
                         {sub}
@@ -1071,15 +1256,28 @@ const AdminStudyMaterial = () => {
                 </div>
               </div>
 
-              <div style={styles.field}>
-                <label style={styles.label}>REPLACE PDF (OPTIONAL)</label>
-                <input
-                  type="file"
-                  accept="application/pdf"
-                  onChange={(e) => setEditFile(e.target.files?.[0] || null)}
-                  style={styles.fileInput}
-                />
-              </div>
+              {isVideoItem(editingItem) ? (
+                <div style={styles.field}>
+                  <label style={styles.label}>VIDEO URL</label>
+                  <input
+                    type="url"
+                    value={editVideoUrl}
+                    onChange={(e) => setEditVideoUrl(e.target.value)}
+                    style={styles.input}
+                    required
+                  />
+                </div>
+              ) : (
+                <div style={styles.field}>
+                  <label style={styles.label}>REPLACE PDF (OPTIONAL)</label>
+                  <input
+                    type="file"
+                    accept="application/pdf"
+                    onChange={(e) => setEditFile(e.target.files?.[0] || null)}
+                    style={styles.fileInput}
+                  />
+                </div>
+              )}
 
               <div style={styles.modalFooter}>
                 <button
@@ -1102,14 +1300,11 @@ const AdminStudyMaterial = () => {
         </div>
       )}
 
-      {/* ================= RENAME ALL FILES IN GROUP MODAL ================= */}
       {renamingGroup && (
-        <div style={styles.modalOverlay} onClick={closeGroupRenameModal}>
-          <div style={styles.modalBox} onClick={(e) => e.stopPropagation()}>
+        <div style={styles.modalOverlay}>
+          <div style={styles.modalBox}>
             <div style={styles.modalTop}>
-              <h3 style={styles.modalHeading}>
-                Rename All {renamingGroup.files.length} PDFs in Chapter
-              </h3>
+              <h3 style={styles.modalHeading}>Rename Grouped Chapter</h3>
               <button
                 type="button"
                 onClick={closeGroupRenameModal}
@@ -1118,10 +1313,12 @@ const AdminStudyMaterial = () => {
                 ×
               </button>
             </div>
-
+            <p style={styles.panelDesc}>
+              This updates {renamingGroup.files.length} items in this group.
+            </p>
             <form onSubmit={handleSaveGroupRename} style={styles.form}>
               <div style={styles.field}>
-                <label style={styles.label}>UNIFIED CHAPTER TITLE</label>
+                <label style={styles.label}>NEW CHAPTER TITLE</label>
                 <input
                   type="text"
                   value={groupNewTitle}
@@ -1144,7 +1341,7 @@ const AdminStudyMaterial = () => {
                   disabled={savingGroupRename}
                   style={styles.submitBtn}
                 >
-                  {savingGroupRename ? "Updating..." : "Apply to All"}
+                  {savingGroupRename ? "Updating..." : "Update All"}
                 </button>
               </div>
             </form>
@@ -1154,144 +1351,6 @@ const AdminStudyMaterial = () => {
     </div>
   );
 };
-
-/* =========================================================
-   CHAPTER GROUP CARD (HOLDS 1 OR MULTIPLE PDFs OF CHAPTER)
-========================================================= */
-
-const ChapterGroupCard = ({
-  group,
-  getDownloadUrl,
-  onOpenClass,
-  onOpenSubject,
-  onEdit,
-  onRenameGroup,
-  onDelete,
-  deletingId,
-}) => {
-  const icon = getSubjectIcon(group.subject);
-  const isMulti = group.files.length > 1;
-
-  return (
-    <div
-      style={{
-        ...styles.chapterCard,
-        borderColor: isMulti ? "#93c5fd" : "#d1d5db",
-        background: isMulti ? "#f8fbff" : "#ffffff",
-      }}
-    >
-      <div style={styles.chapterCardHeader}>
-        <div style={styles.chapterTitleWrap}>
-          <span style={styles.chapterIcon}>{isMulti ? "🗂️" : icon}</span>
-          <div>
-            <h3 style={styles.chapterTitle}>{group.title}</h3>
-            <div style={styles.metaBadges}>
-              <button
-                type="button"
-                onClick={onOpenClass}
-                style={styles.miniFolderTag}
-              >
-                📁 Class {group.class_name}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSubject}
-                style={styles.miniSubjectTag}
-              >
-                {icon} {group.subject}
-              </button>
-              {isMulti && (
-                <>
-                  <span style={styles.multiTag}>
-                    {group.files.length} PDFs grouped
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onRenameGroup}
-                    style={styles.renameAllBtn}
-                  >
-                    Rename All
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div style={styles.pdfStack}>
-        {group.files.map((pdfItem, idx) => {
-          const id = pdfItem._id || pdfItem.id;
-          const isDeleting = deletingId === id;
-
-          return (
-            <div
-              key={id || `${group.key}-${idx}`}
-              style={{
-                ...styles.pdfRow,
-                background: isMulti ? "#ffffff" : "#f9fafb",
-              }}
-            >
-              <div style={styles.pdfRowInfo}>
-                <span style={styles.pdfDocIcon}>📄</span>
-                <div style={styles.pdfTitleCol}>
-                  <span style={styles.pdfPartLabel}>
-                    {isMulti ? `PDF ${idx + 1}` : "PDF Document"}
-                  </span>
-                  {isMulti && pdfItem.title && (
-                    <span style={styles.originalVariantText}>
-                      ({pdfItem.title})
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div style={styles.actionGroup}>
-                <a
-                  href={pdfItem.file_path}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={styles.btnView}
-                >
-                  View
-                </a>
-                <a
-                  href={getDownloadUrl(pdfItem)}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={styles.btnDownload}
-                >
-                  ↓
-                </a>
-                <button
-                  type="button"
-                  onClick={() => onEdit(pdfItem)}
-                  style={styles.btnEdit}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDelete(pdfItem)}
-                  disabled={isDeleting}
-                  style={styles.btnDelete}
-                >
-                  {isDeleting ? "..." : "Delete"}
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
-
-/* =========================================================
-   TIMES NEW ROMAN & FOLDER EXPLORER STYLES
-========================================================= */
-
-const serifFont = '"Times New Roman", Times, Georgia, serif';
 
 const styles = {
   page: {
@@ -1656,11 +1715,13 @@ const styles = {
     flexDirection: "column",
     justifyContent: "space-between",
     gap: "12px",
+    background: "#ffffff",
   },
   chapterCardHeader: {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "flex-start",
+    gap: "8px",
   },
   chapterTitleWrap: {
     display: "flex",

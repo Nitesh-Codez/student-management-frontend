@@ -5,6 +5,8 @@ import {
   FaFolder,
   FaFolderOpen,
   FaFilePdf,
+  FaVideo,
+  FaPlay,
   FaDownload,
   FaTimes,
   FaSearch,
@@ -45,7 +47,10 @@ const STOP_WORDS = new Set([
   "notes",
   "note",
   "pdf",
+  "video",
+  "videos",
   "lecture",
+  "lectures",
   "lec",
   "topic",
   "unit",
@@ -104,18 +109,115 @@ const getSubjectTheme = (subject) => {
   };
 };
 
-// Groups same chapter & spelling/word variants into one chapter card
-const getChapterGroupKey = (item) => {
-  const sub = normalizeSubjectName(item.subject).toLowerCase();
-  const tokens = String(item.title || "untitled")
+/* =========================================================
+   UP TO 5-WORD SPELLING / CHAPTER MATCHER
+========================================================= */
+
+const levenshteinDistance = (a, b) => {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+    }
+  }
+  return dp[a.length][b.length];
+};
+
+const getChapterWordsUpTo5 = (rawTitle) => {
+  const tokens = String(rawTitle || "untitled")
     .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
     .map((t) => (t.length > 3 && t.endsWith("s") ? t.slice(0, -1) : t))
     .filter((t) => t && !STOP_WORDS.has(t));
 
-  const sig = [...new Set(tokens)].sort().join("_");
-  return `${sub}__${sig || String(item.title || "").trim().toLowerCase()}`;
+  return tokens.slice(0, 5);
+};
+
+const isSameWordFuzzy = (a, b) => {
+  if (a === b) return true;
+  const maxLen = Math.max(a.length, b.length);
+  if (maxLen < 4) return false;
+  const allowed = maxLen >= 8 ? 2 : 1;
+  return levenshteinDistance(a, b) <= allowed;
+};
+
+const areChaptersMatchingUpTo5Words = (titleA, titleB) => {
+  const wordsA = getChapterWordsUpTo5(titleA);
+  const wordsB = getChapterWordsUpTo5(titleB);
+
+  if (!wordsA.length || !wordsB.length) {
+    return (
+      String(titleA || "").trim().toLowerCase() ===
+      String(titleB || "").trim().toLowerCase()
+    );
+  }
+
+  const len = Math.min(wordsA.length, wordsB.length, 5);
+  let matched = 0;
+
+  for (let i = 0; i < len; i++) {
+    if (isSameWordFuzzy(wordsA[i], wordsB[i])) {
+      matched++;
+    } else if (i === 0) {
+      return false;
+    }
+  }
+
+  if (len === 1) return matched === 1;
+  return matched >= Math.ceil(len * 0.75);
+};
+
+const getSequenceOrder = (item) => {
+  const explicit = Number(
+    item?.sequence ?? item?.order ?? item?.part_no ?? item?.lecture_no
+  );
+  if (!Number.isNaN(explicit) && explicit > 0) return explicit;
+
+  const text = `${item?.title || ""} ${item?.video_url || ""}`.toLowerCase();
+  const match =
+    text.match(/(?:part|lec|lecture|ep|episode|ch|video)[\s._-]*(\d+)/i) ||
+    text.match(/\((\d+(?:\.\d+)?)\)/);
+  if (match) return parseFloat(match[1]);
+
+  return 9999;
+};
+
+const isVideoMaterial = (item) =>
+  item?.mediaType === "video" ||
+  item?.type === "video" ||
+  item?.material_type === "video" ||
+  Boolean(item?.video_url || item?.youtube_url);
+
+const getYouTubeEmbedUrl = (rawUrl) => {
+  if (!rawUrl) return null;
+  try {
+    const url = new URL(rawUrl);
+    if (url.hostname.includes("youtu.be")) {
+      const id = url.pathname.replace("/", "").trim();
+      return id ? `https://www.youtube.com/embed/${id}` : null;
+    }
+    if (url.hostname.includes("youtube.com")) {
+      const v = url.searchParams.get("v");
+      if (v) return `https://www.youtube.com/embed/${v}`;
+      if (url.pathname.startsWith("/embed/")) return rawUrl;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 };
 
 /* =========================================================
@@ -130,10 +232,11 @@ const StudentStudyMaterial = () => {
   const [loading, setLoading] = useState(true);
 
   const [searchTerm, setSearchTerm] = useState("");
-  // "" = Root list of Subjects; "<Subject>" = Opened Subject folder showing Chapters & PDFs
+  const [mediaFilter, setMediaFilter] = useState("all"); // "all" | "pdf" | "video"
   const [selectedSubject, setSelectedSubject] = useState("");
 
   const [viewFile, setViewFile] = useState(null);
+  const [viewVideo, setViewVideo] = useState(null);
   const [viewTitle, setViewTitle] = useState("");
   const [downloadingId, setDownloadingId] = useState(null);
 
@@ -144,7 +247,6 @@ const StudentStudyMaterial = () => {
   ======================================================= */
 
   useEffect(() => {
-    // Initialize base history entry
     if (!window.history.state || !window.history.state.__studyLibraryRoot) {
       window.history.replaceState(
         { __studyLibraryRoot: true, subject: "", reader: false },
@@ -159,12 +261,14 @@ const StudentStudyMaterial = () => {
       if (state && state.__studyLibraryRoot) {
         if (!state.reader) {
           setViewFile(null);
+          setViewVideo(null);
           setViewTitle("");
           document.body.style.overflow = "auto";
         }
         setSelectedSubject(state.subject || "");
       } else {
         setViewFile(null);
+        setViewVideo(null);
         setViewTitle("");
         document.body.style.overflow = "auto";
         setSelectedSubject("");
@@ -194,24 +298,69 @@ const StudentStudyMaterial = () => {
   const goBackToSubjects = () => {
     if (selectedSubject) {
       setSelectedSubject("");
-      if (window.history.state?.__studyLibraryRoot && window.history.state?.subject) {
+      if (
+        window.history.state?.__studyLibraryRoot &&
+        window.history.state?.subject
+      ) {
         window.history.back();
       }
     }
   };
 
   /* =======================================================
-     FETCH MATERIAL
+     FETCH PDFs + VIDEOS BY CLASS
   ======================================================= */
 
   useEffect(() => {
     const fetchMaterials = async () => {
       try {
         setLoading(true);
-        const res = await api.get(`/api/study-material/${studentClass}`);
-        if (res.data?.success) {
-          setMaterials(res.data.materials || []);
-        }
+        const encodedClass = encodeURIComponent(studentClass);
+
+        const [pdfRes, videoRes] = await Promise.allSettled([
+          api.get(`/api/study-material/${encodedClass}`),
+          api.get(`/api/study-material/videos/${encodedClass}`),
+        ]);
+
+        const pdfList =
+          pdfRes.status === "fulfilled" && pdfRes.value.data?.success
+            ? (pdfRes.value.data.materials || []).map((item, i) => ({
+                ...item,
+                mediaType: isVideoMaterial(item) ? "video" : "pdf",
+                _uid: `pdf-${item.id || item._id || i}`,
+              }))
+            : [];
+
+        const rawVideos =
+          videoRes.status === "fulfilled"
+            ? videoRes.value.data?.videos ||
+              videoRes.value.data?.materials ||
+              []
+            : [];
+
+        const videoList = rawVideos.map((item, i) => ({
+          ...item,
+          mediaType: "video",
+          video_url: item.video_url || item.youtube_url || item.file_path,
+          _uid: `vid-${item.id || item._id || i}`,
+        }));
+
+        const seenIds = new Set(
+          pdfList
+            .filter((m) => m.mediaType === "video")
+            .map((m) => m.id || m._id)
+            .filter(Boolean)
+        );
+
+        const dedupedVideos = videoList.filter((v) => {
+          const vid = v.id || v._id;
+          if (!vid) return true;
+          if (seenIds.has(vid)) return false;
+          seenIds.add(vid);
+          return true;
+        });
+
+        setMaterials([...pdfList, ...dedupedVideos]);
       } catch (err) {
         console.error("Study material error:", err);
       } finally {
@@ -222,18 +371,27 @@ const StudentStudyMaterial = () => {
     fetchMaterials();
   }, [studentClass]);
 
+  const filteredMaterials = useMemo(() => {
+    if (mediaFilter === "video") return materials.filter(isVideoMaterial);
+    if (mediaFilter === "pdf") return materials.filter((m) => !isVideoMaterial(m));
+    return materials;
+  }, [materials, mediaFilter]);
+
+  const videoCount = useMemo(
+    () => materials.filter(isVideoMaterial).length,
+    [materials]
+  );
+
   /* =======================================================
-     SUBJECT FOLDERS (ONLY SUBJECTS WITH FILES)
+     SUBJECT FOLDERS (ONLY SUBJECTS WITH FILES/VIDEOS)
   ======================================================= */
 
   const subjectFolders = useMemo(() => {
     const map = new Map();
 
-    materials.forEach((item) => {
+    filteredMaterials.forEach((item) => {
       const sub = normalizeSubjectName(item.subject);
-      if (!map.has(sub)) {
-        map.set(sub, []);
-      }
+      if (!map.has(sub)) map.set(sub, []);
       map.get(sub).push(item);
     });
 
@@ -241,15 +399,28 @@ const StudentStudyMaterial = () => {
 
     return Array.from(map.entries())
       .map(([subject, items]) => {
-        const chapterKeys = new Set(items.map((it) => getChapterGroupKey(it)));
+        const vids = items.filter(isVideoMaterial).length;
+        const pdfs = items.length - vids;
+
+        const clusters = [];
+        items.forEach((it) => {
+          const match = clusters.find((c) =>
+            areChaptersMatchingUpTo5Words(c.title, it.title)
+          );
+          if (match) match.items.push(it);
+          else clusters.push({ title: it.title || "Untitled", items: [it] });
+        });
+
         return {
           subject,
           items,
-          pdfCount: items.length,
-          chapterCount: chapterKeys.size,
+          pdfCount: pdfs,
+          videoCount: vids,
+          totalCount: items.length,
+          chapterCount: clusters.length,
         };
       })
-      .filter((entry) => entry.pdfCount > 0)
+      .filter((entry) => entry.totalCount > 0)
       .filter((entry) => {
         if (!q) return true;
         return (
@@ -258,16 +429,16 @@ const StudentStudyMaterial = () => {
         );
       })
       .sort((a, b) => a.subject.localeCompare(b.subject));
-  }, [materials, searchTerm]);
+  }, [filteredMaterials, searchTerm]);
 
   /* =======================================================
-     CHAPTERS & TOPICS INSIDE OPENED SUBJECT (OR SEARCH)
+     CHAPTER FOLDERS (UP TO 5-WORD MATCH) WITH SEPARATED PDFs & VIDEOS
   ======================================================= */
 
   const chapterGroups = useMemo(() => {
     const q = searchTerm.toLowerCase().trim();
 
-    const scoped = materials.filter((item) => {
+    const scoped = filteredMaterials.filter((item) => {
       const normSub = normalizeSubjectName(item.subject);
       const matchesSub =
         !selectedSubject ||
@@ -281,40 +452,65 @@ const StudentStudyMaterial = () => {
       return matchesSub && matchesSearch;
     });
 
-    const groupsMap = new Map();
+    const groups = [];
 
     scoped.forEach((item) => {
-      const key = getChapterGroupKey(item);
-      if (!groupsMap.has(key)) {
-        groupsMap.set(key, {
-          key,
+      const normSub = normalizeSubjectName(item.subject);
+      const existing = groups.find(
+        (g) =>
+          g.subject.toLowerCase() === normSub.toLowerCase() &&
+          areChaptersMatchingUpTo5Words(g.title, item.title)
+      );
+
+      if (existing) {
+        if (
+          (item.title || "").length > (existing.title || "").length &&
+          !(item.title || "").toLowerCase().includes("correct")
+        ) {
+          existing.title = item.title;
+        }
+        if (isVideoMaterial(item)) existing.videos.push(item);
+        else existing.pdfs.push(item);
+      } else {
+        const isVid = isVideoMaterial(item);
+        groups.push({
+          key: `${normSub}__${item._uid || item.id || groups.length}`,
           title: item.title || "Untitled Chapter",
-          subject: normalizeSubjectName(item.subject),
-          files: [],
+          subject: normSub,
+          pdfs: isVid ? [] : [item],
+          videos: isVid ? [item] : [],
         });
       }
-      const group = groupsMap.get(key);
-      if (
-        (item.title || "").length > (group.title || "").length &&
-        !(item.title || "").toLowerCase().includes("correct")
-      ) {
-        group.title = item.title;
-      }
-      group.files.push(item);
     });
 
-    return Array.from(groupsMap.values()).sort((a, b) =>
+    groups.forEach((g) => {
+      g.videos.sort((a, b) => {
+        const seqDiff = getSequenceOrder(a) - getSequenceOrder(b);
+        if (seqDiff !== 0) return seqDiff;
+        return String(a.title || "").localeCompare(String(b.title || ""), undefined, {
+          numeric: true,
+        });
+      });
+
+      g.pdfs.sort((a, b) => {
+        const seqDiff = getSequenceOrder(a) - getSequenceOrder(b);
+        if (seqDiff !== 0) return seqDiff;
+        return String(a.title || "").localeCompare(String(b.title || ""), undefined, {
+          numeric: true,
+        });
+      });
+    });
+
+    return groups.sort((a, b) =>
       a.title.localeCompare(b.title, undefined, { numeric: true })
     );
-  }, [materials, selectedSubject, searchTerm]);
+  }, [filteredMaterials, selectedSubject, searchTerm]);
 
   /* =======================================================
-     PDF READER & DOWNLOAD
+     PDF READER, VIDEO PLAYER & DOWNLOAD
   ======================================================= */
 
-  const openReader = (file, title) => {
-    setViewFile(file);
-    setViewTitle(title);
+  const pushReaderHistory = () => {
     document.body.style.overflow = "hidden";
     if (!isPopstateRef.current) {
       window.history.pushState(
@@ -328,8 +524,23 @@ const StudentStudyMaterial = () => {
     }
   };
 
+  const openReader = (file, title) => {
+    setViewVideo(null);
+    setViewFile(file);
+    setViewTitle(title);
+    pushReaderHistory();
+  };
+
+  const openVideoPlayer = (url, title) => {
+    setViewFile(null);
+    setViewVideo(url);
+    setViewTitle(title);
+    pushReaderHistory();
+  };
+
   const closeReader = () => {
     setViewFile(null);
+    setViewVideo(null);
     setViewTitle("");
     document.body.style.overflow = "auto";
     if (window.history.state?.reader) {
@@ -343,9 +554,7 @@ const StudentStudyMaterial = () => {
     try {
       setDownloadingId(id);
       const response = await fetch(fileUrl);
-      if (!response.ok) {
-        throw new Error("Unable to download file");
-      }
+      if (!response.ok) throw new Error("Unable to download file");
 
       const blob = await response.blob();
       const blobUrl = window.URL.createObjectURL(blob);
@@ -376,18 +585,14 @@ const StudentStudyMaterial = () => {
     }
   };
 
-  // Show chapter/topic list when a subject folder is opened OR when user types a search query
   const showingChaptersView = Boolean(selectedSubject || searchTerm.trim());
-
-  /* =======================================================
-     RENDER
-  ======================================================= */
+  const embedUrl = viewVideo ? getYouTubeEmbedUrl(viewVideo) : null;
 
   return (
     <div style={styles.page}>
-      {/* PDF READER MODAL */}
+      {/* PDF READER / VIDEO PLAYER MODAL */}
       <AnimatePresence>
-        {viewFile && (
+        {(viewFile || viewVideo) && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -397,12 +602,13 @@ const StudentStudyMaterial = () => {
             <div style={styles.viewerHeader}>
               <div style={styles.viewerLeft}>
                 <div style={styles.viewerPdfIcon}>
-                  <FaFilePdf />
+                  {viewVideo ? <FaVideo /> : <FaFilePdf />}
                 </div>
                 <div>
                   <div style={styles.viewerTitle}>{viewTitle}</div>
                   <div style={styles.viewerSub}>
-                    Class {studentClass} • PDF Reader
+                    Class {studentClass} •{" "}
+                    {viewVideo ? "Video Lecture" : "PDF Reader"}
                   </div>
                 </div>
               </div>
@@ -411,22 +617,43 @@ const StudentStudyMaterial = () => {
                 type="button"
                 onClick={closeReader}
                 style={styles.closeButton}
-                aria-label="Close PDF Reader"
+                aria-label="Close Reader"
               >
                 <FaTimes />
               </button>
             </div>
 
-            <iframe
-              src={viewFile}
-              title="Study Material Reader"
-              style={styles.iframe}
-            />
+            {viewVideo ? (
+              embedUrl ? (
+                <iframe
+                  src={embedUrl}
+                  title="Study Video Player"
+                  style={styles.iframe}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              ) : (
+                <div style={styles.videoFallbackWrap}>
+                  <video
+                    src={viewVideo}
+                    controls
+                    autoPlay
+                    style={styles.videoPlayer}
+                  />
+                </div>
+              )
+            ) : (
+              <iframe
+                src={viewFile}
+                title="Study Material Reader"
+                style={styles.iframe}
+              />
+            )}
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* HERO SECTION (FULL WIDTH, NO BLUE) */}
+      {/* HERO SECTION */}
       <section style={styles.hero}>
         <div style={styles.heroGlowWarm} />
 
@@ -437,22 +664,20 @@ const StudentStudyMaterial = () => {
           </div>
 
           <h1 style={styles.heroTitle}>
-            Your Learning{" "}
-            <span style={styles.heroTitleAccent}>Folders</span>
+            Your Learning <span style={styles.heroTitleAccent}>Folders</span>
           </h1>
 
           <p style={styles.heroDescription}>
-            Select a subject folder to open its chapter topics and download or
-            read PDFs for Class {studentClass}.
+            Select a subject folder to open chapter PDFs and sequenced video
+            lectures for Class {studentClass}.
           </p>
 
-          {/* SEARCH */}
           <div style={styles.searchBox}>
             <FaSearch style={styles.searchIcon} />
             <input
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search subject or chapter topic..."
+              placeholder="Search subject, chapter topic, or video..."
               style={styles.searchInput}
             />
             {searchTerm && (
@@ -467,7 +692,6 @@ const StudentStudyMaterial = () => {
             )}
           </div>
 
-          {/* STATS */}
           <div style={styles.heroStats}>
             <div style={styles.heroStat}>
               <div style={styles.statIcon}>
@@ -486,8 +710,20 @@ const StudentStudyMaterial = () => {
                 <FaLayerGroup />
               </div>
               <div style={styles.statContent}>
-                <strong>{materials.length}</strong>
-                <span>Total PDFs</span>
+                <strong>{materials.length - videoCount}</strong>
+                <span>PDF Notes</span>
+              </div>
+            </div>
+
+            <div style={styles.heroDivider} />
+
+            <div style={styles.heroStat}>
+              <div style={styles.statIcon}>
+                <FaVideo />
+              </div>
+              <div style={styles.statContent}>
+                <strong>{videoCount}</strong>
+                <span>Video Lectures</span>
               </div>
             </div>
 
@@ -506,20 +742,16 @@ const StudentStudyMaterial = () => {
         </div>
       </section>
 
-      {/* FULL-SCREEN MAIN WORKSPACE */}
+      {/* MAIN WORKSPACE */}
       <main style={styles.main}>
-        {/* TOP PATH / BACK BAR */}
         <div style={styles.topBar}>
           <div style={styles.pathArea}>
             {showingChaptersView && (
               <button
                 type="button"
                 onClick={() => {
-                  if (selectedSubject) {
-                    goBackToSubjects();
-                  } else {
-                    setSearchTerm("");
-                  }
+                  if (selectedSubject) goBackToSubjects();
+                  else setSearchTerm("");
                 }}
                 style={styles.backButton}
               >
@@ -553,32 +785,56 @@ const StudentStudyMaterial = () => {
                 {!showingChaptersView
                   ? `Class ${studentClass} — Subject Folders`
                   : selectedSubject
-                  ? `${selectedSubject} — Chapter & Topic Folders`
+                  ? `${selectedSubject} — Chapter Folders`
                   : `Search Results for "${searchTerm}"`}
               </h2>
             </div>
           </div>
 
-          <div style={styles.countPill}>
-            {!showingChaptersView
-              ? `${subjectFolders.length} Folders`
-              : `${chapterGroups.length} Chapters`}
+          <div style={styles.topBarRight}>
+            <div style={styles.filterGroup}>
+              {[
+                { key: "all", label: "All" },
+                { key: "pdf", label: "PDFs" },
+                { key: "video", label: "Videos" },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setMediaFilter(tab.key)}
+                  style={{
+                    ...styles.filterBtn,
+                    background:
+                      mediaFilter === tab.key ? PALETTE.amber : "#FFFFFF",
+                    color: mediaFilter === tab.key ? "#FFFFFF" : "#334155",
+                  }}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={styles.countPill}>
+              {!showingChaptersView
+                ? `${subjectFolders.length} Folders`
+                : `${chapterGroups.length} Chapters`}
+            </div>
           </div>
         </div>
 
-        {/* BODY */}
         {loading ? (
           <div style={styles.loadingArea}>
             <FaBookOpen style={styles.loadingIcon} />
             <h3>Opening folders...</h3>
           </div>
         ) : !showingChaptersView ? (
-          /* ================= DEFAULT ROOT VIEW: ONLY LIST OF SUBJECT FOLDERS ================= */
           subjectFolders.length === 0 ? (
             <div style={styles.emptyState}>
               <FaFolder style={styles.emptyIcon} />
               <h3>No subject folders available</h3>
-              <p>No study material has been uploaded for Class {studentClass} yet.</p>
+              <p>
+                No study material has been uploaded for Class {studentClass} yet.
+              </p>
             </div>
           ) : (
             <div style={styles.subjectFolderGrid}>
@@ -614,22 +870,21 @@ const StudentStudyMaterial = () => {
                           color: theme.primary,
                         }}
                       >
-                        {entry.pdfCount} {entry.pdfCount === 1 ? "PDF" : "PDFs"}
+                        {entry.chapterCount}{" "}
+                        {entry.chapterCount === 1 ? "Chapter" : "Chapters"}
                       </span>
                     </div>
 
                     <div style={styles.folderName}>{entry.subject}</div>
                     <div style={styles.folderSubInfo}>
-                      {entry.chapterCount}{" "}
-                      {entry.chapterCount === 1 ? "Chapter" : "Chapters"}
+                      {entry.pdfCount} PDF • {entry.videoCount} Video
                     </div>
                   </motion.button>
                 );
               })}
             </div>
           )
-        ) : /* ================= OPENED SUBJECT: LIST OF CHAPTER FOLDERS & TOPICS ================= */
-        chapterGroups.length === 0 ? (
+        ) : chapterGroups.length === 0 ? (
           <div style={styles.emptyState}>
             <FaSearch style={styles.emptyIcon} />
             <h3>No chapters or topics found</h3>
@@ -649,7 +904,7 @@ const StudentStudyMaterial = () => {
           <div style={styles.chapterGrid}>
             {chapterGroups.map((group) => {
               const theme = getSubjectTheme(group.subject);
-              const isMulti = group.files.length > 1;
+              const totalCount = group.pdfs.length + group.videos.length;
 
               return (
                 <article
@@ -657,7 +912,7 @@ const StudentStudyMaterial = () => {
                   style={{
                     ...styles.chapterCard,
                     background: theme.soft,
-                    borderColor: isMulti ? `${theme.primary}66` : "#E2E8F0",
+                    borderColor: totalCount > 1 ? `${theme.primary}66` : "#E2E8F0",
                   }}
                 >
                   <div style={styles.chapterTop}>
@@ -669,9 +924,9 @@ const StudentStudyMaterial = () => {
                           color: theme.primary,
                         }}
                       >
-                        {isMulti ? <FaFolderOpen /> : <FaFolder />}
+                        {totalCount > 1 ? <FaFolderOpen /> : <FaFolder />}
                       </div>
-                      <div>
+                      <div style={{ minWidth: 0 }}>
                         <h3 style={styles.chapterTitle}>{group.title}</h3>
                         <div style={styles.chapterMeta}>
                           <span>{group.subject}</span>
@@ -681,82 +936,141 @@ const StudentStudyMaterial = () => {
                       </div>
                     </div>
 
-                    {isMulti && (
-                      <span
-                        style={{
-                          ...styles.multiChip,
-                          background: theme.light,
-                          color: theme.primary,
-                        }}
-                      >
-                        {group.files.length} PDFs
-                      </span>
-                    )}
+                    <span
+                      style={{
+                        ...styles.multiChip,
+                        background: theme.light,
+                        color: theme.primary,
+                      }}
+                    >
+                      {group.pdfs.length} PDF • {group.videos.length} Vid
+                    </span>
                   </div>
 
-                  {/* TOPIC / PDF FILES LIST WITH READ & DOWNLOAD ALWAYS VISIBLE */}
-                  <div style={styles.topicList}>
-                    {group.files.map((pdfItem, idx) => {
-                      const itemId = pdfItem.id || pdfItem._id || idx;
-                      const isDownloading = downloadingId === itemId;
+                  {/* SEPARATED PDF NOTES SECTION */}
+                  {group.pdfs.length > 0 && (
+                    <div style={styles.sectionBlock}>
+                      <div style={styles.sectionLabel}>
+                        <FaFilePdf style={{ color: theme.primary }} />
+                        <span>PDF Notes ({group.pdfs.length})</span>
+                      </div>
 
-                      return (
-                        <div key={itemId} style={styles.topicRow}>
-                          <div style={styles.topicInfo}>
-                            <FaFilePdf
-                              style={{
-                                color: theme.primary,
-                                flexShrink: 0,
-                              }}
-                            />
-                            <span style={styles.topicLabel}>
-                              {isMulti
-                                ? `Topic / Part ${idx + 1}`
-                                : group.title}
-                            </span>
-                          </div>
+                      <div style={styles.topicList}>
+                        {group.pdfs.map((pdfItem, idx) => {
+                          const itemId = pdfItem._uid || pdfItem.id || idx;
+                          const isDownloading = downloadingId === itemId;
 
-                          <div style={styles.topicActions}>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openReader(
-                                  pdfItem.file_path,
-                                  pdfItem.title || group.title
-                                )
-                              }
-                              style={{
-                                ...styles.readBtn,
-                                background: theme.primary,
-                              }}
-                            >
-                              Read
-                              <FaArrowRight />
-                            </button>
+                          return (
+                            <div key={itemId} style={styles.topicRow}>
+                              <div style={styles.topicInfo}>
+                                <span style={styles.seqBadge}>
+                                  {idx + 1}
+                                </span>
+                                <span style={styles.topicLabel}>
+                                  {pdfItem.title || group.title}
+                                </span>
+                              </div>
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                downloadPDF(
-                                  pdfItem.file_path,
-                                  pdfItem.title || group.title,
-                                  itemId
-                                )
-                              }
-                              disabled={isDownloading}
-                              style={styles.downloadBtn}
-                              title="Download PDF"
-                            >
-                              <FaDownload />
-                              <span>
-                                {isDownloading ? "..." : "Download"}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                              <div style={styles.topicActions}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openReader(
+                                      pdfItem.file_path,
+                                      pdfItem.title || group.title
+                                    )
+                                  }
+                                  style={{
+                                    ...styles.readBtn,
+                                    background: theme.primary,
+                                  }}
+                                >
+                                  Read
+                                  <FaArrowRight />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    downloadPDF(
+                                      pdfItem.file_path,
+                                      pdfItem.title || group.title,
+                                      itemId
+                                    )
+                                  }
+                                  disabled={isDownloading}
+                                  style={styles.downloadBtn}
+                                >
+                                  <FaDownload />
+                                  <span>
+                                    {isDownloading ? "..." : "Download"}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SEPARATED SEQUENCED VIDEO LECTURES SECTION */}
+                  {group.videos.length > 0 && (
+                    <div style={styles.sectionBlock}>
+                      <div style={styles.sectionLabel}>
+                        <FaVideo style={{ color: theme.primary }} />
+                        <span>Video Lectures ({group.videos.length})</span>
+                      </div>
+
+                      <div style={styles.topicList}>
+                        {group.videos.map((vidItem, idx) => {
+                          const itemId = vidItem._uid || vidItem.id || idx;
+                          const videoUrl =
+                            vidItem.video_url ||
+                            vidItem.youtube_url ||
+                            vidItem.file_path;
+
+                          return (
+                            <div key={itemId} style={styles.topicRow}>
+                              <div style={styles.topicInfo}>
+                                <span
+                                  style={{
+                                    ...styles.seqBadge,
+                                    background: theme.light,
+                                    color: theme.primary,
+                                  }}
+                                >
+                                  V{idx + 1}
+                                </span>
+                                <span style={styles.topicLabel}>
+                                  {vidItem.title || `Lecture ${idx + 1}`}
+                                </span>
+                              </div>
+
+                              <div style={styles.topicActions}>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openVideoPlayer(
+                                      videoUrl,
+                                      vidItem.title || group.title
+                                    )
+                                  }
+                                  style={{
+                                    ...styles.readBtn,
+                                    background: theme.primary,
+                                  }}
+                                >
+                                  <FaPlay />
+                                  Watch
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -768,7 +1082,7 @@ const StudentStudyMaterial = () => {
 };
 
 /* =========================================================
-   STYLES (FULL WIDTH, NO BLUE, FOLDER-FOCUSED)
+   STYLES (MOBILE + DESKTOP SAFE)
 ========================================================= */
 
 const styles = {
@@ -780,6 +1094,7 @@ const styles = {
       "'Inter', 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
     color: "#0F172A",
     boxSizing: "border-box",
+    overflowX: "hidden",
   },
   viewerOverlay: {
     position: "fixed",
@@ -791,12 +1106,13 @@ const styles = {
   },
   viewerHeader: {
     height: "64px",
-    padding: "0 24px",
+    padding: "0 16px",
     background: "#1E293B",
     color: "#FFFFFF",
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: "12px",
     borderBottom: "1px solid rgba(255,255,255,0.12)",
   },
   viewerLeft: {
@@ -840,12 +1156,27 @@ const styles = {
     alignItems: "center",
     justifyContent: "center",
     fontSize: "15px",
+    flexShrink: 0,
   },
   iframe: {
     flex: 1,
     width: "100%",
     border: "none",
     background: "#FFFFFF",
+  },
+  videoFallbackWrap: {
+    flex: 1,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: "16px",
+  },
+  videoPlayer: {
+    width: "100%",
+    maxWidth: "960px",
+    maxHeight: "80vh",
+    borderRadius: "12px",
+    background: "#000000",
   },
   hero: {
     position: "relative",
@@ -870,7 +1201,7 @@ const styles = {
     position: "relative",
     zIndex: 2,
     width: "100%",
-    padding: "48px clamp(18px, 3.5vw, 56px) 38px",
+    padding: "40px clamp(14px, 3.5vw, 56px) 34px",
     boxSizing: "border-box",
     textAlign: "center",
   },
@@ -888,11 +1219,11 @@ const styles = {
     letterSpacing: "1px",
   },
   heroTitle: {
-    fontSize: "clamp(32px, 4.8vw, 54px)",
+    fontSize: "clamp(30px, 4.8vw, 54px)",
     lineHeight: 1.08,
-    margin: "16px 0 10px",
+    margin: "14px 0 10px",
     fontWeight: 900,
-    letterSpacing: "-1.8px",
+    letterSpacing: "-1.5px",
   },
   heroTitleAccent: {
     color: "#FBBF24",
@@ -901,18 +1232,18 @@ const styles = {
     maxWidth: "720px",
     margin: "0 auto",
     color: "#E7E5E4",
-    fontSize: "15px",
+    fontSize: "14px",
     lineHeight: 1.6,
   },
   searchBox: {
     position: "relative",
     width: "100%",
     maxWidth: "860px",
-    margin: "24px auto 20px",
+    margin: "22px auto 18px",
   },
   searchIcon: {
     position: "absolute",
-    left: "20px",
+    left: "18px",
     top: "50%",
     transform: "translateY(-50%)",
     color: "#78716C",
@@ -921,25 +1252,25 @@ const styles = {
   },
   searchInput: {
     width: "100%",
-    height: "54px",
+    height: "50px",
     boxSizing: "border-box",
-    padding: "0 52px",
+    padding: "0 48px",
     borderRadius: "14px",
     border: "1px solid rgba(255,255,255,0.16)",
     outline: "none",
     background: "#FFFFFF",
     color: "#0F172A",
-    fontSize: "15px",
+    fontSize: "14px",
     fontWeight: 600,
     boxShadow: "0 14px 34px rgba(0,0,0,0.22)",
   },
   clearSearch: {
     position: "absolute",
-    right: "12px",
+    right: "10px",
     top: "50%",
     transform: "translateY(-50%)",
-    width: "34px",
-    height: "34px",
+    width: "32px",
+    height: "32px",
     borderRadius: "9px",
     border: "none",
     background: "#F1F5F9",
@@ -953,7 +1284,7 @@ const styles = {
     display: "flex",
     justifyContent: "center",
     alignItems: "center",
-    gap: "28px",
+    gap: "20px",
     flexWrap: "wrap",
   },
   heroStat: {
@@ -963,8 +1294,8 @@ const styles = {
     textAlign: "left",
   },
   statIcon: {
-    width: "36px",
-    height: "36px",
+    width: "34px",
+    height: "34px",
     borderRadius: "10px",
     background: "rgba(255,255,255,0.08)",
     border: "1px solid rgba(255,255,255,0.12)",
@@ -980,13 +1311,13 @@ const styles = {
     gap: "1px",
   },
   heroDivider: {
-    height: "28px",
+    height: "26px",
     width: "1px",
     background: "rgba(255,255,255,0.15)",
   },
   main: {
     width: "100%",
-    padding: "28px clamp(16px, 3vw, 48px) 64px",
+    padding: "22px clamp(12px, 3vw, 48px) 56px",
     boxSizing: "border-box",
   },
   topBar: {
@@ -994,22 +1325,42 @@ const styles = {
     justifyContent: "space-between",
     alignItems: "center",
     flexWrap: "wrap",
-    gap: "14px",
-    paddingBottom: "18px",
-    marginBottom: "24px",
+    gap: "12px",
+    paddingBottom: "16px",
+    marginBottom: "20px",
     borderBottom: "1px solid #E2E8F0",
+  },
+  topBarRight: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    flexWrap: "wrap",
+  },
+  filterGroup: {
+    display: "inline-flex",
+    border: "1px solid #CBD5E1",
+    borderRadius: "10px",
+    overflow: "hidden",
+    background: "#FFFFFF",
+  },
+  filterBtn: {
+    border: "none",
+    padding: "7px 12px",
+    fontSize: "12px",
+    fontWeight: 700,
+    cursor: "pointer",
   },
   pathArea: {
     display: "flex",
     alignItems: "center",
-    gap: "14px",
+    gap: "12px",
     flexWrap: "wrap",
   },
   backButton: {
     display: "inline-flex",
     alignItems: "center",
     gap: "8px",
-    padding: "9px 15px",
+    padding: "8px 14px",
     borderRadius: "10px",
     border: "1px solid #CBD5E1",
     background: "#FFFFFF",
@@ -1024,7 +1375,7 @@ const styles = {
     gap: "6px",
     fontSize: "12px",
     color: "#64748B",
-    marginBottom: "4px",
+    marginBottom: "3px",
   },
   crumbClickable: {
     textDecoration: "underline",
@@ -1033,9 +1384,9 @@ const styles = {
   },
   sectionHeading: {
     margin: 0,
-    fontSize: "23px",
+    fontSize: "clamp(18px, 2.4vw, 23px)",
     fontWeight: 800,
-    letterSpacing: "-0.4px",
+    letterSpacing: "-0.3px",
   },
   countPill: {
     padding: "6px 14px",
@@ -1047,18 +1398,18 @@ const styles = {
   },
   subjectFolderGrid: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
-    gap: "18px",
+    gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))",
+    gap: "16px",
   },
   subjectFolderCard: {
     border: "1.5px solid #E2E8F0",
     borderRadius: "16px",
-    padding: "20px",
+    padding: "18px",
     textAlign: "left",
     cursor: "pointer",
     display: "flex",
     flexDirection: "column",
-    gap: "10px",
+    gap: "8px",
     boxShadow: "0 6px 18px rgba(15, 23, 42, 0.04)",
   },
   folderCardTop: {
@@ -1067,13 +1418,13 @@ const styles = {
     alignItems: "center",
   },
   folderGlyphBox: {
-    width: "46px",
-    height: "46px",
+    width: "44px",
+    height: "44px",
     borderRadius: "12px",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    fontSize: "22px",
+    fontSize: "20px",
   },
   folderBadge: {
     fontSize: "11px",
@@ -1082,7 +1433,7 @@ const styles = {
     borderRadius: "999px",
   },
   folderName: {
-    fontSize: "18px",
+    fontSize: "17px",
     fontWeight: 800,
     color: "#0F172A",
   },
@@ -1093,96 +1444,133 @@ const styles = {
   },
   chapterGrid: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))",
-    gap: "18px",
+    gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 340px), 1fr))",
+    gap: "16px",
   },
   chapterCard: {
     border: "1px solid #E2E8F0",
     borderRadius: "16px",
-    padding: "18px",
+    padding: "16px",
     display: "flex",
     flexDirection: "column",
     gap: "14px",
-    boxShadow: "0 6px 20px rgba(15, 23, 42, 0.04)",
+    minWidth: 0,
   },
   chapterTop: {
     display: "flex",
     justifyContent: "space-between",
     alignItems: "flex-start",
     gap: "10px",
+    flexWrap: "wrap",
   },
   chapterTitleRow: {
     display: "flex",
     alignItems: "flex-start",
-    gap: "12px",
+    gap: "10px",
+    minWidth: 0,
+    flex: 1,
   },
   chapterFolderIcon: {
-    width: "40px",
-    height: "40px",
-    borderRadius: "11px",
+    width: "36px",
+    height: "36px",
+    borderRadius: "10px",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    fontSize: "18px",
+    fontSize: "15px",
     flexShrink: 0,
   },
   chapterTitle: {
-    margin: 0,
+    margin: "0 0 3px",
     fontSize: "16px",
     fontWeight: 800,
-    lineHeight: 1.35,
+    wordBreak: "break-word",
   },
   chapterMeta: {
     display: "flex",
-    alignItems: "center",
     gap: "6px",
     fontSize: "12px",
     color: "#64748B",
     fontWeight: 600,
-    marginTop: "3px",
   },
   multiChip: {
     fontSize: "11px",
     fontWeight: 800,
-    padding: "4px 9px",
+    padding: "4px 10px",
     borderRadius: "999px",
     flexShrink: 0,
+  },
+  sectionBlock: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    paddingTop: "10px",
+    borderTop: "1px solid rgba(15, 23, 42, 0.08)",
+  },
+  sectionLabel: {
+    display: "flex",
+    alignItems: "center",
+    gap: "6px",
+    fontSize: "12px",
+    fontWeight: 800,
+    color: "#334155",
+    textTransform: "uppercase",
+    letterSpacing: "0.4px",
   },
   topicList: {
     display: "flex",
     flexDirection: "column",
     gap: "8px",
-    paddingTop: "10px",
-    borderTop: "1px solid #E2E8F0",
   },
   topicRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "10px",
+    padding: "10px 12px",
+    borderRadius: "12px",
     background: "#FFFFFF",
     border: "1px solid #E2E8F0",
-    borderRadius: "11px",
-    padding: "9px 12px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "10px",
     flexWrap: "wrap",
   },
   topicInfo: {
     display: "flex",
     alignItems: "center",
     gap: "8px",
-    minWidth: 0,
+    minWidth: "170px",
+    flex: "1 1 170px",
+  },
+  seqBadge: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: "24px",
+    height: "24px",
+    padding: "0 6px",
+    borderRadius: "7px",
+    background: "#F1F5F9",
+    color: "#334155",
+    fontSize: "11px",
+    fontWeight: 800,
+    flexShrink: 0,
   },
   topicLabel: {
     fontSize: "13px",
     fontWeight: 700,
-    color: "#1E293B",
+    color: "#0F172A",
+    lineHeight: 1.35,
+    wordBreak: "break-word",
   },
   topicActions: {
     display: "flex",
     alignItems: "center",
     gap: "8px",
+    flexShrink: 0,
   },
   readBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
     border: "none",
     borderRadius: "8px",
     padding: "7px 12px",
@@ -1190,11 +1578,12 @@ const styles = {
     fontSize: "12px",
     fontWeight: 700,
     cursor: "pointer",
+    whiteSpace: "nowrap",
+  },
+  downloadBtn: {
     display: "inline-flex",
     alignItems: "center",
     gap: "6px",
-  },
-  downloadBtn: {
     border: "1px solid #CBD5E1",
     borderRadius: "8px",
     padding: "6px 11px",
@@ -1203,31 +1592,30 @@ const styles = {
     fontSize: "12px",
     fontWeight: 700,
     cursor: "pointer",
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
+    whiteSpace: "nowrap",
   },
   loadingArea: {
-    textAlign: "center",
     padding: "64px 20px",
+    textAlign: "center",
     color: "#64748B",
   },
   loadingIcon: {
-    fontSize: "28px",
+    fontSize: "32px",
+    marginBottom: "10px",
     color: PALETTE.amber,
-    marginBottom: "8px",
   },
   emptyState: {
+    padding: "64px 24px",
     textAlign: "center",
-    padding: "60px 20px",
-    background: "#FFFFFF",
+    border: "1.5px dashed #CBD5E1",
     borderRadius: "16px",
-    border: "1px solid #E2E8F0",
+    background: "#FFFFFF",
+    color: "#475569",
   },
   emptyIcon: {
-    fontSize: "28px",
-    color: PALETTE.amber,
-    marginBottom: "8px",
+    fontSize: "34px",
+    color: "#94A3B8",
+    marginBottom: "10px",
   },
   resetButton: {
     marginTop: "14px",
