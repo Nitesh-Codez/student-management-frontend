@@ -85,6 +85,15 @@ const SUBJECTS_BY_CLASS = {
     "Hindi",
     "English Communication",
   ],
+   "All": [
+    "Chemistry",
+    "Maths",
+    "English",
+    "Physics",
+    "Biology",
+    "Hindi",
+    "English Communication",
+  ],
 };
 
 const CLASS_OPTIONS = Object.keys(SUBJECTS_BY_CLASS);
@@ -668,10 +677,15 @@ function AdminViva() {
     localStorage.setItem("adminVivaReportPhotoSelections", JSON.stringify(reportPhotoSelections));
   }, [reportPhotoSelections]);
 
-  const availableSubjectsForFormClass = useMemo(
-    () => SUBJECTS_BY_CLASS[formData.class_name] || [],
-    [formData.class_name]
-  );
+ const availableSubjectsForFormClass = useMemo(() => {
+  const classes = formData.class_name
+    .split(",")
+    .map((c) => c.trim());
+
+  return [...new Set(
+    classes.flatMap((cls) => SUBJECTS_BY_CLASS[cls] || [])
+  )];
+}, [formData.class_name]);
 
   const showToast = useCallback((type, message) => {
     setToast({ id: Date.now(), type, message });
@@ -957,31 +971,26 @@ function AdminViva() {
   };
 
   const handleClassChange = (nextClass) => {
-    const subjectsForNextClass = SUBJECTS_BY_CLASS[nextClass] || [];
-    const nextSubject = subjectsForNextClass.includes(formData.subject)
-      ? formData.subject
-      : subjectsForNextClass[0] || "";
+  const classes = nextClass.split(",").map((c) => c.trim());
 
-    setFormData((prev) => {
-      const updated = {
-        ...prev,
-        class_name: nextClass,
-        subject: nextSubject,
-      };
-      if (!promptManuallyEdited && updated.topics.length > 0) {
-        updated.ai_prompt = buildAiExaminerPrompt({
-          title: updated.title,
-          className: updated.class_name,
-          subject: updated.subject,
-          topics: updated.topics,
-          difficulty: updated.difficulty,
-          totalQuestions: updated.total_questions,
-        });
-      }
-      return updated;
-    });
-    setFormErrors((prev) => ({ ...prev, class_name: "", subject: "" }));
-  };
+  const subjectsForNextClass = [
+    ...new Set(
+      classes.flatMap((cls) => SUBJECTS_BY_CLASS[cls] || [])
+    ),
+  ];
+
+  const nextSubject = subjectsForNextClass.includes(formData.subject)
+    ? formData.subject
+    : subjectsForNextClass[0] || "";
+
+  setFormData((prev) => ({
+    ...prev,
+    class_name: nextClass,
+    subject: nextSubject,
+  }));
+
+  setFormErrors((prev) => ({ ...prev, class_name: "", subject: "" }));
+};
 
   const handleAddTopic = () => {
     const raw = formData.topicInput || "";
@@ -1101,9 +1110,17 @@ function AdminViva() {
     if (!formData.title.trim()) {
       errors.title = "Viva title is required.";
     }
-    if (!CLASS_OPTIONS.includes(formData.class_name)) {
-      errors.class_name = "Select a valid class (5th to 12th).";
-    }
+    const selectedClasses = formData.class_name
+  .split(",")
+  .map((c) => c.trim())
+  .filter(Boolean);
+
+if (
+  selectedClasses.length === 0 ||
+  selectedClasses.some((cls) => !CLASS_OPTIONS.includes(cls) || cls === "All")
+) {
+  errors.class_name = "Select valid classes (5th to 12th).";
+}
     if (!formData.subject.trim()) {
       errors.subject = "Subject is required.";
     } else if (
@@ -2188,17 +2205,16 @@ function AdminViva() {
                     <label style={{ fontSize: "12.5px", fontWeight: 700 }}>
                       Class *
                     </label>
-                    <select
-                      value={formData.class_name}
-                      onChange={(e) => handleClassChange(e.target.value)}
-                      style={{ ...STYLES.select, width: "100%", marginTop: "5px" }}
-                    >
-                      {CLASS_OPTIONS.map((cls) => (
-                        <option key={cls} value={cls}>
-                          Class {cls}
-                        </option>
-                      ))}
-                    </select>
+                    <input
+  type="text"
+  value={formData.class_name}
+  onChange={(e) => handleClassChange(e.target.value)}
+  placeholder="Example: 10th,12th"
+  style={{ ...STYLES.input, marginTop: "5px" }}
+/>
+<p style={{ fontSize: "11px", color: "#64748b" }}>
+  Multiple classes comma se separate karein. Example: 10th,12th
+</p>
                   </div>
 
                   <div>
