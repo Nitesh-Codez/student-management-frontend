@@ -1375,7 +1375,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
                 {formatClock(secondsLeft)}
               </span>
               <span style={{ padding: "6px 11px", borderRadius: 999, background: "rgba(16,185,129,0.14)", border: "1px solid rgba(52,211,153,0.35)", color: "#6ee7b7", fontWeight: 700, fontSize: 12 }}>
-                Cam {snapshotCount} • {snapshotStatus}
+                
               </span>
               <button
                 type="button"
@@ -1396,12 +1396,6 @@ export default function AIInterview({ userId, studentName, studentClass }) {
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10, marginBottom: 14 }}>
-            <div style={{ background: "rgba(15,23,42,0.88)", border: "1px solid rgba(148,163,184,0.2)", borderRadius: 12, padding: "10px 14px", fontSize: 12.5, color: "#cbd5e1" }}>
-              1. Do not switch tabs, minimize, or cheat during the test.
-            </div>
-            <div style={{ background: "rgba(15,23,42,0.88)", border: "1px solid rgba(148,163,184,0.2)", borderRadius: 12, padding: "10px 14px", fontSize: 12.5, color: "#cbd5e1" }}>
-              2. Keep your camera active; snapshots are captured every 20 seconds.
-            </div>
           </div>
 
           {proctorWarning && (
