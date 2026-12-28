@@ -24,9 +24,16 @@ const isEnglishCommunicationViva = (vivaObj) => {
   );
 };
 
-const extractLevelLabel = (title) => {
-  const match = String(title || "").match(/\blevel\s*\d+\b/i);
-  return match ? match[0].toUpperCase().replace(/\s+/, " ") : "";
+const extractLevelLabel = (...sources) => {
+  for (const src of sources) {
+    if (src === null || src === undefined) continue;
+    const raw = String(src).trim();
+    if (!raw) continue;
+    const match = raw.match(/\blevel\s*\d+\b/i);
+    if (match) return match[0].toUpperCase().replace(/\s+/, " ");
+    if (/^\d+$/.test(raw)) return `LEVEL ${raw}`;
+  }
+  return "";
 };
 
 const resolveDynamicDurationSeconds = (sourceObj) => {
@@ -177,7 +184,7 @@ const normalizeAvailableViva = (row) => {
   const totalQ = Number(row.total_questions ?? row.totalQuestions ?? 5) || 5;
   const qMax = resolveQuestionMaxScore(row, totalQ);
   const title = row.title || "English Communication Competition";
-  const levelLabel = extractLevelLabel(title);
+  const levelLabel = extractLevelLabel(row.level, row.level_name, title);
 
   return {
     id: row.id ?? row.viva_id,
@@ -357,11 +364,31 @@ const INTERVIEW_CSS = `
     background: rgba(234, 179, 8, 0.18);
     border: 1px solid rgba(250, 204, 21, 0.65);
   }
+  .ai-level-gold-text {
+    color: #facc15;
+    text-shadow: 0 0 14px rgba(250, 204, 21, 0.35);
+    font-weight: 800;
+  }
   @keyframes pulseRing {
     0%, 100% { transform: scale(1); opacity: 0.9; }
     50% { transform: scale(1.08); opacity: 0.45; }
   }
 `;
+
+const renderTitleWithGoldenLevel = (title) => {
+  const text = String(title || "");
+  const match = text.match(/\blevel\s*\d+\b/i);
+  if (!match) return text;
+  const start = match.index ?? 0;
+  const end = start + match[0].length;
+  return (
+    <>
+      {text.slice(0, start)}
+      <span className="ai-level-gold-text">{text.slice(start, end)}</span>
+      {text.slice(end)}
+    </>
+  );
+};
 
 const CHECK_STEP_META = {
   idle: { label: "Pending", color: "#94a3b8", bg: "rgba(148,163,184,0.12)", border: "rgba(148,163,184,0.28)" },
@@ -417,6 +444,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
   const [proctorWarning, setProctorWarning] = useState("");
   const [terminatedByProctor, setTerminatedByProctor] = useState(false);
   const [snapshotCount, setSnapshotCount] = useState(0);
+  const [snapshotStatus, setSnapshotStatus] = useState("Idle");
 
   const activeAudioRef = useRef(null);
   const speechSeqRef = useRef(0);
@@ -621,6 +649,30 @@ export default function AIInterview({ userId, studentName, studentClass }) {
     }
   }, []);
 
+  const syncVideoElement = useCallback(async (stream) => {
+    const targetStream = stream || streamRef.current;
+    const videoEl = videoRef.current;
+    if (!targetStream || !videoEl) return false;
+
+    if (videoEl.srcObject !== targetStream) {
+      videoEl.srcObject = targetStream;
+    }
+    try {
+      await videoEl.play();
+    } catch {}
+
+    if (videoEl.readyState < 2) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 1200);
+        videoEl.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+    return videoEl.videoWidth > 0;
+  }, []);
+
   const enterFullscreenSafe = useCallback(() => {
     if (typeof document === "undefined") return;
     const rootEl = document.documentElement;
@@ -642,9 +694,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
     if (streamRef.current) {
       const liveTracks = streamRef.current.getVideoTracks().filter((tr) => tr.readyState === "live");
       if (liveTracks.length > 0) {
-        if (videoRef.current && videoRef.current.srcObject !== streamRef.current) {
-          videoRef.current.srcObject = streamRef.current;
-        }
+        await syncVideoElement(streamRef.current);
         return true;
       }
       stopCameraStream();
@@ -656,12 +706,18 @@ export default function AIInterview({ userId, studentName, studentClass }) {
         audio: false,
       });
       streamRef.current = stream;
-      if (videoRef.current) videoRef.current.srcObject = stream;
+      await syncVideoElement(stream);
       return true;
     } catch {
       return false;
     }
-  }, [stopCameraStream]);
+  }, [stopCameraStream, syncVideoElement]);
+
+  useEffect(() => {
+    if (activeViva && !submitSuccess && streamRef.current) {
+      syncVideoElement(streamRef.current);
+    }
+  }, [activeViva, submitSuccess, syncVideoElement]);
 
   const requestMicPermissionAndUnlockVoice = useCallback(async () => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -692,36 +748,48 @@ export default function AIInterview({ userId, studentName, studentClass }) {
     }
   }, []);
 
-  const captureAndUploadSnapshot = useCallback(async () => {
-    const currentAttId = activeAttemptRef.current;
-    const studentId = resolveStudentId();
-    if (!currentAttId || !studentId) return;
+  const captureAndUploadSnapshot = useCallback(
+    async (overrideAttemptId = null) => {
+      const currentAttId = overrideAttemptId ?? activeAttemptRef.current;
+      const studentId = resolveStudentId();
+      if (!currentAttId || !studentId) return;
 
-    const videoEl = videoRef.current;
-    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth) return;
+      const camReady = await attachCameraStream();
+      const videoEl = videoRef.current;
+      if (!camReady || !videoEl || !videoEl.videoWidth) {
+        setSnapshotStatus("Camera not ready");
+        return;
+      }
 
-    if (!canvasRef.current) canvasRef.current = document.createElement("canvas");
-    const canvas = canvasRef.current;
-    canvas.width = Math.min(480, videoEl.videoWidth);
-    canvas.height = Math.round((canvas.width / videoEl.videoWidth) * videoEl.videoHeight);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+      if (!canvasRef.current) canvasRef.current = document.createElement("canvas");
+      const canvas = canvasRef.current;
+      canvas.width = Math.min(480, videoEl.videoWidth);
+      canvas.height = Math.round((canvas.width / videoEl.videoWidth) * videoEl.videoHeight);
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
 
-    ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-    const imageBase64 = canvas.toDataURL("image/jpeg", 0.55);
-    photosCapturedRef.current += 1;
-    setSnapshotCount(photosCapturedRef.current);
+      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      const imageBase64 = canvas.toDataURL("image/jpeg", 0.55);
+      const nextCount = photosCapturedRef.current + 1;
+      setSnapshotStatus("Uploading...");
 
-    try {
-      await api.post(`/api/student/viva/attempt/${currentAttId}/snapshot`, {
-        studentId,
-        student_id: studentId,
-        questionNumber: questionNumRef.current,
-        snapshotIndex: photosCapturedRef.current,
-        imageBase64,
-      });
-    } catch {}
-  }, [resolveStudentId]);
+      try {
+        await api.post(`/api/student/viva/attempt/${currentAttId}/snapshot`, {
+          studentId,
+          student_id: studentId,
+          questionNumber: questionNumRef.current,
+          snapshotIndex: nextCount,
+          imageBase64,
+        });
+        photosCapturedRef.current = nextCount;
+        setSnapshotCount(nextCount);
+        setSnapshotStatus("Captured");
+      } catch {
+        setSnapshotStatus("Retry pending");
+      }
+    },
+    [resolveStudentId, attachCameraStream]
+  );
 
   const fetchCompetitions = useCallback(async () => {
     setLoading(true);
@@ -764,6 +832,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
       setActiveViva(vivaObj);
       photosCapturedRef.current = 0;
       setSnapshotCount(0);
+      setSnapshotStatus("Starting...");
 
       const studentId = resolveStudentId();
 
@@ -778,9 +847,13 @@ export default function AIInterview({ userId, studentName, studentClass }) {
         const firstQuestion = String(
           data.question ?? data.firstQuestion ?? data.first_question ?? ""
         ).trim();
-        const backendLevel = extractLevelLabel(data.level || data.title || vivaObj.title) || vivaObj.levelLabel;
-        const totalQ = Number(data.totalQuestions ?? vivaObj.total_questions) || vivaObj.total_questions;
+        const backendLevel =
+          extractLevelLabel(data.level, data.level_name, data.title, vivaObj.title) ||
+          vivaObj.levelLabel;
+        const totalQ =
+          Number(data.totalQuestions ?? vivaObj.total_questions) || vivaObj.total_questions;
 
+        activeAttemptRef.current = createdAttemptId;
         setActiveViva((prev) => ({
           ...(prev || vivaObj),
           levelLabel: backendLevel,
@@ -796,7 +869,9 @@ export default function AIInterview({ userId, studentName, studentClass }) {
         advancingRef.current = false;
         setIsGenerating(false);
 
-        await captureAndUploadSnapshot();
+        setTimeout(() => {
+          captureAndUploadSnapshot(createdAttemptId);
+        }, 400);
 
         const introParts = [
           `Hello student.`,
@@ -826,7 +901,6 @@ export default function AIInterview({ userId, studentName, studentClass }) {
       resolveStudentId,
       attachCameraStream,
       captureAndUploadSnapshot,
-      displayName,
       speakLinesSequentially,
       selectedAssistant,
     ]
@@ -927,7 +1001,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
       const studentId = resolveStudentId();
 
       try {
-        await captureAndUploadSnapshot();
+        await captureAndUploadSnapshot(attemptId);
         await api.post(`/api/student/viva/attempt/${attemptId}/submit`, {
           studentId,
           student_id: studentId,
@@ -1014,7 +1088,10 @@ export default function AIInterview({ userId, studentName, studentClass }) {
             ? rootData.evaluation
             : rootData;
         const maxForQ = Number(
-          evalData.maxScore ?? evalData.max_score ?? rootData.savedAnswer?.max_score ?? activeQuestionMaxScore
+          evalData.maxScore ??
+            evalData.max_score ??
+            rootData.savedAnswer?.max_score ??
+            activeQuestionMaxScore
         );
         const rawEarned = evalData.score ?? rootData.savedAnswer?.score ?? rootData.score ?? 0;
         const earned = Number.isFinite(Number(rawEarned)) ? Number(rawEarned) : 0;
@@ -1030,17 +1107,23 @@ export default function AIInterview({ userId, studentName, studentClass }) {
         const alreadyRecorded = qaPairsRef.current.some(
           (p) => Number(p.questionNumber) === Number(questionNumber)
         );
-        const updatedPairs = alreadyRecorded ? qaPairsRef.current : [...qaPairsRef.current, newPair];
+        const updatedPairs = alreadyRecorded
+          ? qaPairsRef.current
+          : [...qaPairsRef.current, newPair];
         if (!alreadyRecorded) setQaPairs(updatedPairs);
 
         const evalSpeech = buildNeutralEvalSpeech(evalData, questionNumber, submittedAnswer);
         const isLastQuestion = questionNumber >= (activeViva.total_questions || 5);
 
-        await captureAndUploadSnapshot();
+        await captureAndUploadSnapshot(attemptId);
 
         if (isLastQuestion) {
           setIsSubmitting(false);
-          speakLinesSequentially([evalSpeech], () => handleCompleteViva(updatedPairs), selectedAssistant);
+          speakLinesSequentially(
+            [evalSpeech],
+            () => handleCompleteViva(updatedPairs),
+            selectedAssistant
+          );
           return;
         }
 
@@ -1119,16 +1202,14 @@ export default function AIInterview({ userId, studentName, studentClass }) {
     handleCompleteViva(updated, "TIMER_EXPIRED");
   };
 
-  // Proctor snapshots every 20 seconds during active interview
   useEffect(() => {
     if (!activeViva || !attemptId || submitSuccess || terminatedByProctor) return;
     const interval = setInterval(() => {
-      captureAndUploadSnapshot();
+      captureAndUploadSnapshot(attemptId);
     }, 20000);
     return () => clearInterval(interval);
   }, [activeViva, attemptId, submitSuccess, terminatedByProctor, captureAndUploadSnapshot]);
 
-  // Tab / window switch proctoring
   useEffect(() => {
     if (!activeViva || !attemptId || submitSuccess || terminatedByProctor) return;
 
@@ -1174,6 +1255,14 @@ export default function AIInterview({ userId, studentName, studentClass }) {
     return () => clearInterval(interval);
   }, [activeViva, attemptId, submitSuccess, terminatedByProctor]);
 
+  useEffect(() => {
+    return () => {
+      stopAllSpeech();
+      stopListening();
+      stopCameraStream();
+    };
+  }, [stopAllSpeech, stopListening, stopCameraStream]);
+
   const handleBackToList = () => {
     stopAllSpeech();
     stopListening();
@@ -1189,6 +1278,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
     setPendingNextRetry(null);
     setProctorWarning("");
     setTerminatedByProctor(false);
+    setSnapshotStatus("Idle");
     switchCountRef.current = 0;
     fetchCompetitions();
   };
@@ -1201,21 +1291,24 @@ export default function AIInterview({ userId, studentName, studentClass }) {
           <div style={{ background: "#0c1324", border: "1px solid #1e293b", borderRadius: 18, padding: 24 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 18 }}>
               <div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>{activeViva.title}</h2>
-                  {activeViva.levelLabel && <span className="ai-level-badge">{activeViva.levelLabel}</span>}
-                </div>
+                <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>
+                  {renderTitleWithGoldenLevel(activeViva.title)}
+                </h2>
                 <div style={{ fontSize: 13, color: "#34d399", marginTop: 6, fontWeight: 700 }}>
-                  Interview Submitted • Result will be announced within 15 hours
+                  Competition Completed • Results will be announced on WhatsApp
                 </div>
               </div>
-              <div style={{ fontSize: 12, color: "#94a3b8" }}>Snapshots: {snapshotCount}</div>
+              <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                Snapshots: {snapshotCount} ({snapshotStatus})
+              </div>
             </div>
 
             <div style={{ display: "grid", gap: 12, marginBottom: 20 }}>
               {qaPairs.map((item, idx) => (
                 <div key={`${item.questionNumber}-${idx}`} style={{ border: "1px solid #1e293b", borderRadius: 12, padding: 14, background: "#0f172a" }}>
-                  <strong style={{ fontSize: 14 }}>Q.{item.questionNumber}: {item.question}</strong>
+                  <strong style={{ fontSize: 14 }}>
+                    Q.{item.questionNumber}: {item.question}
+                  </strong>
                   <div style={{ fontSize: 13, color: "#cbd5e1", marginTop: 6 }}>
                     <strong>Answer:</strong> {item.answer}
                   </div>
@@ -1237,24 +1330,39 @@ export default function AIInterview({ userId, studentName, studentClass }) {
   }
 
   if (activeViva) {
-    const activeStateLabel = isSubmitting || statusBanner === "Evaluating your answer"
-      ? "Evaluating your answer"
-      : isSpeaking || isGenerating
-      ? "Teacher is speaking"
-      : isListening
-      ? "Listening..."
-      : "Ready";
+    const activeStateLabel =
+      isSubmitting || statusBanner === "Evaluating your answer"
+        ? "Evaluating your answer"
+        : isSpeaking || isGenerating
+        ? "Teacher is speaking"
+        : isListening
+        ? "Listening..."
+        : "Ready";
 
     return (
       <div className="ai-shell ai-live">
         <style>{INTERVIEW_CSS}</style>
-        <video ref={videoRef} autoPlay muted playsInline style={{ display: "none" }} />
+        <video
+          ref={videoRef}
+          autoPlay
+          muted
+          playsInline
+          style={{
+            position: "fixed",
+            width: 1,
+            height: 1,
+            opacity: 0.01,
+            pointerEvents: "none",
+            bottom: 0,
+            right: 0,
+          }}
+        />
 
         <div className="ai-inner">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, background: "rgba(15,23,42,0.92)", border: "1px solid rgba(148,163,184,0.22)", borderRadius: 16, padding: "14px 18px", marginBottom: 14 }}>
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 16, fontWeight: 800 }}>
-                <span>{activeViva.title}</span>
+                <span>{renderTitleWithGoldenLevel(activeViva.title)}</span>
                 {activeViva.levelLabel && <span className="ai-level-badge">{activeViva.levelLabel}</span>}
               </div>
               <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 2 }}>
@@ -1265,6 +1373,9 @@ export default function AIInterview({ userId, studentName, studentClass }) {
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
               <span style={{ padding: "6px 12px", borderRadius: 999, background: "rgba(56,189,248,0.16)", color: "#7dd3fc", fontWeight: 800, fontSize: 13 }}>
                 {formatClock(secondsLeft)}
+              </span>
+              <span style={{ padding: "6px 11px", borderRadius: 999, background: "rgba(16,185,129,0.14)", border: "1px solid rgba(52,211,153,0.35)", color: "#6ee7b7", fontWeight: 700, fontSize: 12 }}>
+                Cam {snapshotCount} • {snapshotStatus}
               </span>
               <button
                 type="button"
@@ -1289,7 +1400,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
               1. Do not switch tabs, minimize, or cheat during the test.
             </div>
             <div style={{ background: "rgba(15,23,42,0.88)", border: "1px solid rgba(148,163,184,0.2)", borderRadius: 12, padding: "10px 14px", fontSize: 12.5, color: "#cbd5e1" }}>
-              2. Keep your camera active; snapshots are captured every 20 seconds ({snapshotCount}).
+              2. Keep your camera active; snapshots are captured every 20 seconds.
             </div>
           </div>
 
@@ -1302,7 +1413,21 @@ export default function AIInterview({ userId, studentName, studentClass }) {
           <div style={{ background: "rgba(15,23,42,0.95)", border: "1px solid rgba(148,163,184,0.24)", borderRadius: 18, padding: 20 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                <div style={{ width: 46, height: 46, borderRadius: 14, display: "grid", placeItems: "center", fontWeight: 800, fontSize: 15, background: "rgba(56,189,248,0.16)", border: `1.5px solid ${selectedAssistant.accent}`, color: selectedAssistant.accent, animation: isSpeaking ? "pulseRing 1.4s infinite" : "none" }}>
+                <div
+                  style={{
+                    width: 46,
+                    height: 46,
+                    borderRadius: 14,
+                    display: "grid",
+                    placeItems: "center",
+                    fontWeight: 800,
+                    fontSize: 15,
+                    background: "rgba(56,189,248,0.16)",
+                    border: `1.5px solid ${selectedAssistant.accent}`,
+                    color: selectedAssistant.accent,
+                    animation: isSpeaking ? "pulseRing 1.4s infinite" : "none",
+                  }}
+                >
                   AI
                 </div>
                 <div>
@@ -1311,7 +1436,20 @@ export default function AIInterview({ userId, studentName, studentClass }) {
                 </div>
               </div>
 
-              <span style={{ fontSize: 12.5, padding: "6px 12px", borderRadius: 999, fontWeight: 700, background: isSubmitting ? "rgba(250,204,21,0.16)" : isSpeaking || isGenerating ? "rgba(56,189,248,0.18)" : "rgba(52,211,153,0.18)", color: isSubmitting ? "#fde047" : isSpeaking || isGenerating ? "#7dd3fc" : "#6ee7b7" }}>
+              <span
+                style={{
+                  fontSize: 12.5,
+                  padding: "6px 12px",
+                  borderRadius: 999,
+                  fontWeight: 700,
+                  background: isSubmitting
+                    ? "rgba(250,204,21,0.16)"
+                    : isSpeaking || isGenerating
+                    ? "rgba(56,189,248,0.18)"
+                    : "rgba(52,211,153,0.18)",
+                  color: isSubmitting ? "#fde047" : isSpeaking || isGenerating ? "#7dd3fc" : "#6ee7b7",
+                }}
+              >
                 {activeStateLabel}
               </span>
             </div>
@@ -1371,10 +1509,14 @@ export default function AIInterview({ userId, studentName, studentClass }) {
                 onClick={() => {
                   if (!currentQuestion || isGenerating || isSubmitting) return;
                   stopListening();
-                  speakLinesSequentially([currentQuestion], () => {
-                    setQuestionVisible(true);
-                    if (startListeningRef.current) startListeningRef.current();
-                  }, selectedAssistant);
+                  speakLinesSequentially(
+                    [currentQuestion],
+                    () => {
+                      setQuestionVisible(true);
+                      if (startListeningRef.current) startListeningRef.current();
+                    },
+                    selectedAssistant
+                  );
                 }}
                 disabled={isGenerating || isSubmitting || !currentQuestion}
                 style={{ padding: "10px 16px", borderRadius: 10, border: "1px solid rgba(148,163,184,0.35)", background: "#0f172a", color: "#e2e8f0", fontWeight: 700, cursor: "pointer" }}
@@ -1385,7 +1527,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
                 type="button"
                 onClick={() => handleSubmitAnswer()}
                 disabled={isGenerating || isSubmitting}
-                style={{ padding: "10px 18px", borderRadius: 10, border: "none", background: "#f3f5fa", color: "#151212", fontWeight: 700, cursor: "pointer" }}
+                style={{ padding: "10px 18px", borderRadius: 10, border: "none", background: "#fafafa", color: "#1d1010", fontWeight: 700, cursor: "pointer" }}
               >
                 {isSubmitting ? "Evaluating your answer" : "Save & Next"}
               </button>
@@ -1396,7 +1538,7 @@ export default function AIInterview({ userId, studentName, studentClass }) {
             <div style={{ position: "fixed", inset: 0, background: "rgba(2,6,23,0.78)", display: "grid", placeItems: "center", padding: 16, zIndex: 100000 }}>
               <div style={{ width: "100%", maxWidth: 420, background: "#0f172a", border: "1px solid rgba(148,163,184,0.35)", borderRadius: 16, padding: 20 }}>
                 <h3 style={{ margin: 0, fontSize: 18 }}>Finish &amp; Submit Interview?</h3>
-                <p style={{ color: "#cbd5e1", fontSize: 13.5 }}>Result will be announced within 15 hours.</p>
+                <p style={{ color: "#cbd5e1", fontSize: 13.5 }}>Results will be announced on WhatsApp.</p>
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 14 }}>
                   <button type="button" onClick={() => setShowSubmitConfirm(false)} style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #475569", background: "transparent", color: "#e2e8f0", cursor: "pointer" }}>Cancel</button>
                   <button type="button" onClick={() => handleCompleteViva(qaPairsRef.current)} disabled={isSubmitting} style={{ padding: "8px 16px", borderRadius: 8, border: "none", background: "#dc2626", color: "#fff", fontWeight: 700, cursor: "pointer" }}>Confirm Submit</button>
@@ -1467,33 +1609,16 @@ export default function AIInterview({ userId, studentName, studentClass }) {
             {competitions.map((v) => {
               const done = v.alreadyAttempted || completedVivaIds.includes(String(v.id));
               return (
-                <div
-                  key={v.id}
-                  style={{
-                    background: "#0b1120",
-                    border: v.isLevel1 ? "1.5px solid rgba(250,204,21,0.75)" : "1px solid #1e293b",
-                    borderRadius: 16,
-                    padding: 18,
-                    display: "flex",
-                    flexDirection: "column",
-                    justifyContent: "space-between",
-                    gap: 14,
-                  }}
-                >
+                <div key={v.id} style={{ background: "#0b1120", border: "1px solid #1e293b", borderRadius: 16, padding: 18, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 14 }}>
                   <div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                       <span style={{ fontSize: 12, color: "#38bdf8", fontWeight: 700 }}>English Communication</span>
                       {v.levelLabel && <span className="ai-level-badge">{v.levelLabel}</span>}
                     </div>
-                    <h3 style={{ margin: "8px 0 6px", fontSize: 17, color: v.isLevel1 ? "#fef08a" : "#f8fafc" }}>
-                      {v.title}
+                    <h3 style={{ margin: "8px 0 6px", fontSize: 17 }}>
+                      {renderTitleWithGoldenLevel(v.title)}
                     </h3>
-                    <div style={{ fontSize: 13, color: "#94a3b8" }}>
-                      {v.description || "English Communication interview competition."}
-                    </div>
-                    <div style={{ fontSize: 12, color: "#cbd5e1", marginTop: 10 }}>
-                      Questions: {v.total_questions} • Duration: {formatClock(v.durationSeconds)}
-                    </div>
+                    <div style={{ fontSize: 13, color: "#94a3b8" }}>{v.description || "English Communication interview competition."}</div>
                   </div>
 
                   <button
